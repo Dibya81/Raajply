@@ -469,6 +469,9 @@ $('#yr').textContent = new Date().getFullYear();
 addEventListener('resize', () => { mq.w = $('#mqTrack').scrollWidth / 3; });
 requestAnimationFrame(frame);
 
+// The one-click role menu belongs to the demo; on the live system staff sign in with their email
+if ($('.staff-pop')) fetch('/api/public/config').then((r) => r.json()).then((c) => { if (c.signIn === 'firebase') { $('.staff-pop').remove(); $('.staff-btn').removeAttribute('aria-haspopup'); } }).catch(() => {});
+
 // Staff login pill: light follows the pointer
 (() => {
   const b = document.querySelector('.staff-btn');

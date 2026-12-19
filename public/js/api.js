@@ -1,15 +1,18 @@
 // Fetch wrapper: adds the session token, turns API errors into readable messages.
+import { hasSession, endSession, idToken } from './session.js';
+
 const KEY = 'timber-erp-token';
 let token = null;
 try { token = localStorage.getItem(KEY); } catch { /* storage blocked */ }
 
-export function setToken(t) { token = t; try { if (t) localStorage.setItem(KEY, t); else localStorage.removeItem(KEY); } catch { /* ignore */ } }
-export function hasToken() { return !!token; }
+export function setToken(t) { token = t; if (!t) endSession(); try { if (t) localStorage.setItem(KEY, t); else localStorage.removeItem(KEY); } catch { /* ignore */ } }
+export function hasToken() { return !!token || hasSession(); }
 
 export async function api(path, { method = 'GET', body } = {}) {
+  const bearer = hasSession() ? await idToken() : token;
   const res = await fetch(path, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   let data = null;

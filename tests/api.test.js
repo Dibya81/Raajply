@@ -10,6 +10,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'raajply-erp-test-'));
 process.env.ERP_DATA_DIR = dir;
 process.env.ERP_SECRET = 'test-secret';
 process.env.ERP_NO_BACKUP = '1';
+process.env.ERP_TODAY = '2026-12-18'; // demo data depends on the date; a fixed day keeps these tests repeatable
 const { start } = require('../server/server');
 
 let server, base;

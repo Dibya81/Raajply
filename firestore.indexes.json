@@ -1,0 +1,7 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "_commits", "fieldPath": "changes", "indexes": [] },
+    { "collectionGroup": "_commits", "fieldPath": "expireAt", "ttl": true, "indexes": [] }
+  ]
+}

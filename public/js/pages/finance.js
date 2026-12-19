@@ -77,7 +77,7 @@ function dueList(items, limit = 99) {
     <div class="due-l"><b>${c.daysLeft === 0 ? 'Today' : c.daysLeft}</b>${c.daysLeft ? html`<span>days</span>` : ''}</div></div>`)}</div>`;
 }
 function periodLine(p, ok) {
-  return html`<div class="fin-period"><span>${ic('clock', 'sm')} ${p.fy} · ${date(p.from)} → ${date(p.to)} <span class="muted">(demo data starts ${date(p.from)})</span></span>
+  return html`<div class="fin-period"><span>${ic('clock', 'sm')} ${p.fy} · ${date(p.from)} → ${date(p.to)} <span class="muted">(books start ${date(p.from)})</span></span>
     ${ok === undefined ? '' : ok ? html`<span class="tie good">${ic('checkCircle', 'sm')} Books tie — debits equal credits</span>` : html`<span class="tie bad">${ic('alert', 'sm')} Trial balance does not tie</span>`}</div>`;
 }
 function csvDownload(name, rows) {

@@ -140,7 +140,7 @@ function trialBalance() {
   for (const x of db.supplierPayments) if (inP(x.date, p)) dr('Sundry creditors (suppliers)', 'Current liabilities', x.amount);
   dr('Cash in hand', 'Current assets', fin.book('cash').balance);
   dr('Bank account', 'Current assets', fin.book('bank').balance);
-  cr('Capital — opening balances', 'Capital account', fin.OPENING.bank + fin.OPENING.cash);
+  cr('Capital — opening balances', 'Capital account', fin.opening().bank + fin.opening().cash);
   if (Math.abs(roundOff) > 0.004) (roundOff > 0 ? cr : dr)('Round off', 'Indirect income / expenses', Math.abs(roundOff));
   const rows = Object.values(L).map((l) => { const n = round2(l.dr - l.cr); return { name: l.name, group: l.group, dr: n > 0 ? n : 0, cr: n < 0 ? -n : 0 }; }).filter((r) => r.dr || r.cr);
   const ORDER = ['Capital account', 'Current liabilities', 'Duties & taxes', 'Current assets', 'Sales accounts', 'Purchase accounts', 'Direct expenses', 'Indirect expenses', 'Indirect income / expenses'];

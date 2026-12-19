@@ -54,9 +54,18 @@ function login(username, password) {
   return { token: issue(u), user: publicUser(u) };
 }
 
-function userFromRequest(req) {
-  const h = req.headers.authorization || '';
-  const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+function bearer(req) { const h = req.headers.authorization || ''; return h.startsWith('Bearer ') ? h.slice(7) : null; }
+
+/** The signed-in person. Their role always comes from our own records, never from the browser. */
+async function userFromRequest(req) {
+  const token = bearer(req);
+  if (store.isCloud()) {
+    const t = await require('./firebase').verify(token);
+    if (!t) return null;
+    const me = store.get().users.find((x) => x.uid === t.uid);
+    // Signing in before an account was switched off does not help: those sessions end at once
+    return me && me.active && t.auth_time >= (me.sessionsFrom || 0) ? me : null;
+  }
   const p = verify(token);
   if (!p) return null;
   const u = store.get().users.find((x) => x.id === p.sub);
@@ -64,4 +73,4 @@ function userFromRequest(req) {
   return u;
 }
 
-module.exports = { login, issue, verify, userFromRequest, publicUser };
+module.exports = { bearer, login, issue, verify, userFromRequest, publicUser };

@@ -69,6 +69,12 @@ function checkPassword(pw, stored) {
   return real.length === test.length && crypto.timingSafeEqual(real, test);
 }
 
+/** Visitor address. Behind Firebase Hosting the socket belongs to Google's proxy, not the visitor. */
+function clientIp(req) {
+  if (process.env.ERP_STORE !== 'firestore') return req.socket.remoteAddress || '';
+  return String(req.headers['fastly-client-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+}
+
 class HttpError extends Error {
   constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; }
 }
@@ -79,5 +85,5 @@ function groupBy(arr, f) { const m = new Map(); for (const x of arr) { const k =
 module.exports = {
   lineSqft, lineAmount, stockValue,
   hoppusCft, sawnCft, sheetCft, round2, round0, ymd, today, nowTs, addDays, daysBetween, dow, monthKey, fyLabel,
-  uid, hashPassword, checkPassword, HttpError, sum, groupBy,
+  uid, clientIp, hashPassword, checkPassword, HttpError, sum, groupBy,
 };

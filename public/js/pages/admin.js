@@ -1,6 +1,7 @@
 import { get, post, put } from '../api.js';
 import { html, raw, ic, ts, pill, tabs, mountTable, openModal, toast, options, initials, avatarColor, confirmBox, date } from '../ui.js';
 import { can, session, rerender } from '../app.js';
+import { config, sendPasswordLink } from '../session.js';
 
 export async function render(el, { route }) {
   const list = [];
@@ -21,16 +22,39 @@ export async function render(el, { route }) {
 }
 
 async function users(body, el) {
-  const [rows, r] = await Promise.all([get('/api/admin/users'), get('/api/admin/roles')]);
+  const [rows, r, c] = await Promise.all([get('/api/admin/users'), get('/api/admin/roles'), config()]);
+  const edit = c.signIn === 'firebase' ? staffModal : userModal;
   body.innerHTML = '<div class="card" id="t"></div>';
   mountTable(body.querySelector('#t'), {
-    rows, exportName: 'users', onRow: (u) => userModal(r.roles, u), columns: [
-      { key: 'name', label: 'User', render: (u) => html`<span class="cell-main"><span class="avatar" style="background:${avatarColor(u.name)}">${initials(u.name)}</span><span><div class="n">${u.name}</div><div class="s">@${u.username}</div></span></span>` },
+    rows, exportName: 'users', onRow: (u) => edit(r.roles, u), columns: [
+      { key: 'name', label: 'User', render: (u) => html`<span class="cell-main"><span class="avatar" style="background:${avatarColor(u.name)}">${initials(u.name)}</span><span><div class="n">${u.name}</div><div class="s">${u.username.includes('@') ? '' : `@${u.username}`}</div></span></span>` },
       { key: 'roleName', label: 'Role', render: (u) => html`<span class="tag">${u.roleName}</span>` }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Phone' },
       { key: 'createdAt', label: 'Since', render: (u) => date(u.createdAt) }, { key: 'active', label: 'Status', render: (u) => pill(u.active ? 'Active' : 'Disabled') },
     ],
   });
-  el.querySelector('#addUser').onclick = () => userModal(r.roles);
+  el.querySelector('#addUser').onclick = () => edit(r.roles);
+}
+/** Live system: people sign in with their email and choose their own password from an emailed link. */
+function staffModal(roles, u) {
+  const self = u && u.id === session.user.id;
+  openModal({
+    title: u ? `Edit ${u.name}` : 'Add user', submit: u ? 'Save changes' : 'Add and email the link', body: html`<div class="form">
+      <div class="f2"><div class="field"><label>Full name</label><input class="input" name="name" value="${u?.name || ''}" required></div>
+        <div class="field"><label>Email</label><input class="input" name="email" type="email" value="${u?.email || ''}" ${u ? raw('disabled') : ''} required></div></div>
+      <div class="field"><label>Role</label><select class="input" name="role" ${self ? raw('disabled') : ''}>${options(roles, u?.role || 'accounts', { label: (r) => `${r.name} — ${r.desc}` })}</select></div>
+      ${u ? html`${self ? '' : html`<label class="check"><input type="checkbox" name="active" ${u.active ? raw('checked') : ''}> Active (unticked people are signed out and cannot sign in)</label>`}
+        <div><button class="btn sm" type="button" id="sendLink">Email a new password link</button></div>` : html`<div class="field"><label>Phone</label><input class="input" name="phone"></div>
+        <span class="hint">They get an email with a link to choose their own password.</span>`}</div>`,
+    onSubmit: async (f) => {
+      if (u) { await put(`/api/admin/users/${u.id}`, { name: f.name.value, ...(self ? {} : { role: f.role.value, active: f.active.checked }) }); toast('User updated'); } else {
+        await post('/api/admin/users', { name: f.name.value, role: f.role.value, email: f.email.value, phone: f.phone.value });
+        try { await sendPasswordLink(f.email.value.trim()); toast('User added. The password link has been emailed.'); } catch { toast('User added, but the email was not sent. Open the user and send the link again.', 'bad'); }
+      }
+      rerender();
+    },
+  });
+  const b = document.getElementById('sendLink');
+  if (b) b.onclick = async () => { b.disabled = true; try { await sendPasswordLink(u.email); toast(`Password link sent to ${u.email}`); } catch (ex) { toast(ex.message, 'bad'); b.disabled = false; } };
 }
 function userModal(roles, u) {
   openModal({
@@ -79,16 +103,17 @@ async function settings(body) {
     <div class="f3"><div class="field"><label>GSTIN</label><input class="input" name="gstin" value="${c.gstin}"></div><div class="field"><label>PAN</label><input class="input" name="pan" value="${c.pan}"></div><div class="field"><label>State</label><input class="input" name="state" value="${c.state}"></div></div>
     <div class="f2"><div class="field"><label>Phone</label><input class="input" name="phone" value="${c.phone}"></div><div class="field"><label>Email</label><input class="input" name="email" value="${c.email}"></div></div>
     <div class="field"><label>Bank details (on invoice)</label><input class="input" name="bank" value="${c.bank}"></div>
+    ${c.demo ? '' : html`<div class="f2"><div class="field"><label>Opening bank balance (₹)</label><input class="input" name="openingBank" type="number" step="0.01" value="${c.openingBank || 0}"></div><div class="field"><label>Opening cash (₹)</label><input class="input" name="openingCash" type="number" step="0.01" min="0" value="${c.openingCash || 0}"></div></div>`}
     <label class="check"><input type="checkbox" name="eInvoice" ${c.eInvoice ? raw('checked') : ''}> E-invoicing applies (turnover above ₹5 crore)</label>
     <div><button class="btn primary" type="submit">${ic('check', 'sm')} Save settings</button></div></div></form>
-    <div class="card"><div class="card-h"><h3>Demo data</h3></div><div class="card-b">
+    ${c.demo ? html`<div class="card"><div class="card-h"><h3>Demo data</h3></div><div class="card-b">
       <p style="margin-top:0">The prototype runs on 6 months of generated demo data (${date(session.meta?.dataFrom)} → ${date(session.meta?.dataTo)}). Reset to start fresh — dates move to end today.</p>
       ${['owner', 'admin'].includes(session.user.role) ? html`<button class="btn danger" id="reset">${ic('refresh', 'sm')} Reset demo data</button>` : html`<div class="small muted">Only the owner or admin can reset.</div>`}
-    </div></div></div>`);
+    </div></div>` : ''}</div>`);
   body.querySelector('#f').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
-    try { await put('/api/admin/settings', { name: f.name.value, short: f.short.value, address: f.address.value, gstin: f.gstin.value, pan: f.pan.value, state: f.state.value, phone: f.phone.value, email: f.email.value, bank: f.bank.value, eInvoice: f.eInvoice.checked }); toast('Settings saved'); session.company = await get('/api/admin/settings'); } catch (ex) { toast(ex.message, 'bad'); }
+    try { await put('/api/admin/settings', { name: f.name.value, short: f.short.value, address: f.address.value, gstin: f.gstin.value, pan: f.pan.value, state: f.state.value, phone: f.phone.value, email: f.email.value, bank: f.bank.value, eInvoice: f.eInvoice.checked, openingBank: f.openingBank?.value, openingCash: f.openingCash?.value }); toast('Settings saved'); session.company = await get('/api/admin/settings'); } catch (ex) { toast(ex.message, 'bad'); }
   });
   const rs = body.querySelector('#reset');
   if (rs) rs.onclick = async () => { if (!(await confirmBox('Reset all demo data?', 'Every entry made during the demo will be replaced with freshly generated data. You will be signed out.', { submit: 'Reset', danger: true }))) return; await post('/api/admin/reset-demo'); toast('Demo data reset'); setTimeout(() => { localStorage.clear(); location.href = '/'; }, 600); };

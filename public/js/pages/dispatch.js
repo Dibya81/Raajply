@@ -1,6 +1,6 @@
 import { get, post } from '../api.js';
 import { html, ic, inr, fmt, date, ts, pill, mountTable, openModal, toast, statStrip, confirmBox } from '../ui.js';
-import { can, go, refreshBadges } from '../app.js';
+import { can, go, refreshBadges, session } from '../app.js';
 
 export async function render(el, { route }) {
   if (route.id) return slip(el, route.id);
@@ -48,10 +48,11 @@ function dispatchModal(o, vehicles) {
   openModal({
     title: `Dispatch ${o.no} — ${o.distributor}`, submit: 'Dispatch & create invoice',
     body: html`<div class="form">
-      <div class="notice info">${ic('info', 'sm')}<span>Saving will deduct stock, create the GST tax invoice${o.grandTotal > 50000 ? html`, and generate an <b>e-way bill</b> (value above ₹50,000)` : ''}. IRN / e-way numbers are demo values in this prototype.</span></div>
-      <div class="field"><label>Which of our trucks?</label><div class="truck-pick">${(vehicles || []).map((v, i) => html`<label class="truck-opt"><input type="radio" name="truck" value="${v.id}" data-driver="${v.driver}" ${i === 0 ? 'checked' : ''}><span><b class="mono">${v.id}</b><small>${v.name}</small><small>${v.driver}</small></span></label>`)}<label class="truck-opt"><input type="radio" name="truck" value="other"><span><b>Other / hired truck</b><small>Type the number below</small></span></label></div></div>
+      <div class="notice info">${ic('info', 'sm')}<span>Saving will deduct stock, create the GST tax invoice${o.grandTotal > 50000 ? (session.company?.demo ? html`, and generate an <b>e-way bill</b> (value above ₹50,000)` : html`. This load is above ₹50,000, so it needs an <b>e-way bill</b> from the government portal`) : ''}. ${session.company?.demo ? 'IRN / e-way numbers are demo values in this prototype.' : ''}</span></div>
+      <div class="field"><label>Which of our trucks?</label><div class="truck-pick">${(vehicles || []).map((v, i) => html`<label class="truck-opt"><input type="radio" name="truck" value="${v.id}" data-driver="${v.driver}" ${i === 0 ? 'checked' : ''}><span><b class="mono">${v.id}</b><small>${v.name}</small><small>${v.driver}</small></span></label>`)}<label class="truck-opt"><input type="radio" name="truck" value="other" ${(vehicles || []).length ? '' : 'checked'}><span><b>Other / hired truck</b><small>Type the number below</small></span></label></div></div>
       <div class="f2"><div class="field"><label>Vehicle number</label><input class="input" name="vehicle" placeholder="KA-42-A-1234" required></div>
         <div class="field"><label>Driver name & phone</label><input class="input" name="driver" placeholder="Ramu · +91 98xxxxxx" required></div></div>
+      ${session.company?.demo ? '' : html`<div class="field"><label>E-way bill number</label><input class="input" name="ewayBill" inputmode="numeric" maxlength="12" placeholder="12 digits"></div>`}
       <dl class="kv-list"><dt>Deliver to</dt><dd>${o.distributor}, ${o.city}, ${o.state}</dd><dt>Value</dt><dd><b>${inr(o.grandTotal)}</b> incl. GST · ${o.items} item(s)</dd></dl>
     </div>`,
     onOpen: (f) => {
@@ -61,7 +62,7 @@ function dispatchModal(o, vehicles) {
     },
     onSubmit: async (f) => {
       const own = f.querySelector('input[name=truck]:checked')?.value !== 'other';
-      const r = await post('/api/dispatch', { orderId: o.id, vehicle: f.vehicle.value, driver: f.driver.value, transporter: own ? 'Own truck' : 'Hired truck' });
+      const r = await post('/api/dispatch', { orderId: o.id, vehicle: f.vehicle.value, driver: f.driver.value, transporter: own ? 'Own truck' : 'Hired truck', ewayBill: f.ewayBill?.value });
       toast(`${r.dispatchId} dispatched · invoice ${r.invoiceId}${r.ewayBill ? ` · e-way bill ${r.ewayBill}` : ''}`);
       refreshBadges();
       go(`#/dispatch/${r.dispatchId}`);

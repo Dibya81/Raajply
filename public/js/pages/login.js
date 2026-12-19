@@ -1,5 +1,6 @@
 // Demo sign-in: three glass role buttons over a living, warm scene with a real-texture 3D plywood stack.
 import { api } from '../api.js';
+import { config, signIn, sendPasswordLink, endSession } from '../session.js';
 import { html, raw, ic, toast } from '../ui.js';
 import { startSession, rerender } from '../app.js';
 import { sfx, soundOn, setSound } from '../sound.js';
@@ -18,6 +19,8 @@ const sheet = (i, face) => `<div class="ply" style="--i:${i};--n:${FACES.length 
 const dust = () => Array.from({ length: 16 }, (_, i) => `<i style="--x:${(i * 37) % 100}%;--d:${10 + (i % 5) * 2.6}s;--del:${-(i * 1.9)}s;--s:${1.5 + (i % 3) * 1.2}px;--z:${0.4 + (i % 4) * 0.35}"></i>`).join('');
 
 export async function render(root) {
+  let live;
+  try { live = (await config()).signIn === 'firebase'; } catch (e) { root.innerHTML = String(html`<div class="lg2"><main class="lg2-fg"><section class="lg2-panel"><h1 class="lg2-h">Can't connect</h1><p class="lg2-note">${e.message}</p></section></main></div>`); return; }
   root.innerHTML = String(html`
   <div class="lg2" data-state="idle">
     <div class="lg2-bg" aria-hidden="true">
@@ -37,13 +40,20 @@ export async function render(root) {
     <main class="lg2-fg">
       <header class="lg2-head">
         <div class="lg2-brand"><img src="/img/logo-mark.svg" alt="" width="30" height="30"><span>Raajply</span></div>
-        <span class="lg2-chip"><i></i>Demo · no password</span>
+        ${live ? '' : html`<span class="lg2-chip"><i></i>Demo · no password</span>`}
       </header>
       <section class="lg2-panel">
         <div class="lg2-kicker">Plywood ERP · Magadi</div>
-        <h1 class="lg2-h">Choose your desk</h1>
-        <div class="lg2-roles" id="roles">
-          ${ROLES.map((r, i) => html`
+        <h1 class="lg2-h">${live ? 'Staff sign in' : 'Choose your desk'}</h1>
+        ${live ? html`<form class="lg2-form" id="signin" novalidate>
+          <label>Email<input name="email" type="email" autocomplete="username" inputmode="email" required></label>
+          <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+          <p class="lg2-msg" id="msg" role="alert"></p>
+          <button class="lg2-submit" type="submit">Sign in</button>
+          <button class="lg2-link" type="button" id="forgot">First time here, or forgot your password?</button>
+        </form>` : ''}
+        <div class="lg2-roles" id="roles" ${live ? 'hidden' : ''}>
+          ${(live ? [] : ROLES).map((r, i) => html`
           <button type="button" class="lg2-btn tone-${r.tone}" data-role="${r.role}" data-tone="${r.tone}" data-turn="${r.turn}" style="--i:${i}">
             <span class="lb-sheen"></span>
             <span class="lb-ic">${ic(r.icon)}</span>
@@ -153,6 +163,40 @@ export async function render(root) {
       toast(ex.message, 'bad');
     }
   });
+
+  const form = root.querySelector('#signin');
+  if (form) {
+    const msg = root.querySelector('#msg');
+    const say = (t, good) => { msg.textContent = t; msg.classList.toggle('good', !!good); };
+    const btn = form.querySelector('.lg2-submit');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (busy) return;
+      busy = true; btn.disabled = true; btn.textContent = 'Signing in…'; say('');
+      try {
+        await signIn(form.email.value.trim(), form.password.value);
+        const r = await api('/api/auth/session', { method: 'POST' });
+        const br = btn.getBoundingClientRect();
+        const split = woodSplit({ x: br.left + br.width / 2, y: br.top + br.height / 2 });
+        await Promise.all([split.covered, startSession()]);
+        cleanup();
+        location.hash = '#/dashboard';
+        await rerender();
+        sfx('login');
+        await split.burst();
+        toast(`Welcome, ${r.user.name}`);
+      } catch (ex) {
+        endSession();
+        busy = false; btn.disabled = false; btn.textContent = 'Sign in';
+        say(ex.message);
+      }
+    });
+    root.querySelector('#forgot').addEventListener('click', async () => {
+      const email = form.email.value.trim();
+      if (!email) { say('Type your email above first, then tap this again.'); form.email.focus(); return; }
+      try { await sendPasswordLink(email); say('If this email has an account, a link to choose a password is on its way. Check spam too.', true); } catch (ex) { say(ex.message); }
+    });
+  }
 
   root.querySelector('#lpSound').addEventListener('click', (e) => {
     const on = !soundOn(); setSound(on);

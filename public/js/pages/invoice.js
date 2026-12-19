@@ -46,7 +46,7 @@ export async function render(el, { route }) {
       </tbody></table>
       <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:18px;margin-top:14px">
         <div class="small"><b>Total:</b> ${fmt(i.lines.reduce((a, l) => a + l.qty, 0))} sheets · ${fmt(i.lines.reduce((a, l) => a + (l.sqft || 0), 0))} sq ft<br><b>Amount in words:</b> Rupees ${inWords(i.total)} only<br><br><b>Bank:</b> ${c.bank}<br><br>
-          ${i.irn ? html`<b>IRN</b> <span class="irn">${i.irn}</span><br><b>Ack no.</b> <span class="mono">${i.ackNo}</span> <span class="muted">(demo values)</span>` : ''}</div>
+          ${i.irn ? html`<b>IRN</b> <span class="irn">${i.irn}</span><br><b>Ack no.</b> <span class="mono">${i.ackNo}</span> ${c.demo ? html`<span class="muted">(demo values)</span>` : ''}` : ''}</div>
         <table class="tot"><tbody>
           <tr><td>Taxable value</td><td style="text-align:right">${inr(i.taxable)}</td></tr>
           ${intra ? html`<tr><td>CGST</td><td style="text-align:right">${inr(i.cgst)}</td></tr><tr><td>SGST</td><td style="text-align:right">${inr(i.sgst)}</td></tr>` : html`<tr><td>IGST</td><td style="text-align:right">${inr(i.igst)}</td></tr>`}

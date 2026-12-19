@@ -3,12 +3,19 @@
   "version": "0.1.0",
   "description": "Inventory, production, sales and finance system for a wood manufacturing company — prototype with demo data. Zero dependencies.",
   "private": true,
-  "main": "server/server.js",
-  "engines": { "node": ">=18" },
+  "main": "functions.js",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "start": "node server/server.js",
     "seed": "node server/seed.js",
-    "test": "node --test tests/cft.test.js tests/api.test.js"
+    "test": "node --test tests/cft.test.js tests/api.test.js",
+    "test:cloud": "firebase emulators:exec --only auth,firestore --project demo-raajply \"node --test tests/cloud.test.js\""
   },
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "dependencies": {
+    "firebase-admin": "^14.7.0",
+    "firebase-functions": "^7.4.1"
+  }
 }

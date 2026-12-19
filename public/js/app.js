@@ -102,7 +102,7 @@ function shell() {
       <div class="sb-role tone-${tone}">
         <span class="avatar">${esc(initials(u.name))}</span>
         <div class="sr-t"><b>${esc(u.name)}</b><span>${esc(u.roleName)}</span></div>
-        <button class="sr-switch" id="switchRole" title="Switch demo role">${icon('swap', 'sm')}<span>Switch</span></button>
+        <button class="sr-switch" id="switchRole" title="${session.company?.demo ? 'Switch demo role' : 'Sign in as someone else'}">${icon('swap', 'sm')}<span>Switch</span></button>
       </div>
       <button class="sb-search" id="sbSearch">${icon('search', 'sm')}<span>Search…</span><kbd>⌘K</kbd></button>
       <nav class="nav" id="nav" aria-label="Main"></nav>
@@ -326,7 +326,7 @@ async function logout() {
 window.addEventListener('erp:logout', () => { if (session.user) { toast('Your session ended. Please sign in again.', 'bad'); logout(); } });
 
 export async function startSession(token) {
-  setToken(token);
+  if (token) setToken(token);
   const me = await get('/api/me');
   session.user = me.user; session.company = me.company; session.meta = me.meta;
   await masters(true);
@@ -343,7 +343,7 @@ async function render() {
     history.replaceState(null, '', location.pathname + location.hash);
   }
   if (!session.user && hasToken()) {
-    try { await startSession(localStorage.getItem('timber-erp-token')); } catch { setToken(null); }
+    try { await startSession(localStorage.getItem('timber-erp-token')); } catch (e) { if (e.status === 401 || e.status === 403 || !hasToken()) setToken(null); else { root.innerHTML = String(errorBox(e.message)); return; } }
   }
   if (!session.user) {
     if (route.page !== 'login') { history.replaceState(null, '', '#/login'); }

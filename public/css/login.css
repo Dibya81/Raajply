@@ -156,3 +156,18 @@
 .ws.burst .ws-flash { animation: wsFlash .75s ease-out; }
 @keyframes wsFlash { 12% { opacity: 1; } 100% { opacity: 0; } }
 .ws.gone { opacity: 0; transition: opacity .25s; }
+
+/* Live system: email and password form */
+.lg2-roles[hidden] { display: none; }
+.lg2-form { position: relative; z-index: 1; display: grid; gap: 16px; max-width: 420px; margin: 0 auto; }
+.lg2-form label { display: grid; gap: 7px; font-size: 14px; font-weight: 500; color: rgba(255, 240, 222, .88); }
+.lg2-form input { width: 100%; min-height: 52px; padding: 0 16px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, .28); background: rgba(20, 12, 6, .5); color: #fff; font: inherit; font-size: 16px; }
+.lg2-form input:focus-visible { outline: 2px solid #f5b454; outline-offset: 2px; }
+.lg2-submit { min-height: 54px; border: 0; border-radius: 14px; background: #f0a63c; color: #2a1605; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
+.lg2-submit:hover { background: #f7b657; }
+.lg2-submit:disabled { opacity: .7; cursor: wait; }
+.lg2-link { min-height: 44px; border: 0; background: none; color: rgba(255, 235, 210, .85); font: inherit; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.lg2-submit:focus-visible, .lg2-link:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 14px; }
+.lg2-msg { margin: 0; min-height: 20px; font-size: 14px; line-height: 1.45; color: #ffc2b0; }
+.lg2-msg.good { color: #c4ecc5; }
+.lg2-note { text-align: center; color: rgba(255, 240, 222, .88); }

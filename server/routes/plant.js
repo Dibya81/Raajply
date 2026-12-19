@@ -68,7 +68,7 @@ function buildXml(company, L, { invoices, receipts, bills }) {
     if (i.igst) e.push(entry(L.igstOut, i.igst));
     if (Math.abs(i.roundOff) >= 0.01) e.push(entry(L.roundOff, i.roundOff));
     const sheets = sum(i.lines, (l) => l.qty), sqft = sum(i.lines, (l) => l.sqft || 0);
-    out.push(voucher('Sales', i.date, i.no, party, `${sheets} sheets (${round0(sqft)} sq ft)${i.ewayBill ? ` · EWB ${i.ewayBill}` : ''} · IRN ${String(i.irn).slice(0, 12)}…`, e));
+    out.push(voucher('Sales', i.date, i.no, party, `${sheets} sheets (${round0(sqft)} sq ft)${i.ewayBill ? ` · EWB ${i.ewayBill}` : ''}${i.irn ? ` · IRN ${String(i.irn).slice(0, 12)}…` : ''}`, e));
   }
   for (const r of receipts) {
     const party = D[r.distributorId]?.name || r.distributorId;

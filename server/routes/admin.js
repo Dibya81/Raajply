@@ -5,7 +5,7 @@ const stock = require('../services/stock');
 const fin = require('../services/finance');
 const { HttpError, today, round0, round2, sum, addDays, hashPassword } = require('../util');
 const { can, ROLES, PERMISSIONS, permsFor } = require('../permissions');
-const { str, find, maps, userName } = require('./helpers');
+const { num, str, find, maps, userName } = require('./helpers');
 
 module.exports = function register(r) {
   // ======================= ADMIN =======================
@@ -60,6 +60,7 @@ module.exports = function register(r) {
     const c = store.get().company;
     const before = { ...c };
     for (const f of ['name', 'short', 'gstin', 'state', 'address', 'phone', 'email', 'pan', 'bank']) if (body[f] !== undefined) c[f] = str(body[f], f, { required: f === 'name', max: 200 });
+    if (!c.demo) for (const f of ['openingBank', 'openingCash']) if (body[f] !== undefined) c[f] = num(body[f], f === 'openingBank' ? 'Opening bank balance' : 'Opening cash', { min: f === 'openingCash' ? 0 : null });
     if (body.eInvoice !== undefined) c.eInvoice = !!body.eInvoice;
     audit.log(user, 'update', 'Settings', 'company', 'Company settings updated', { before, after: { ...c } });
     store.save();

@@ -48,6 +48,7 @@ module.exports = function register(r) {
       const p = find('products', l.productId, `Line ${i + 1} product`);
       if (seen.has(p.id)) throw new HttpError(400, `${p.name} is added twice`);
       seen.add(p.id);
+      if (!(p.rate > 0)) throw new HttpError(400, `Set the rate for ${p.name} in Masters first`);
       const qty = num(l.qty, `${p.name} quantity`, { min: 0.01, int: p.unit === 'Sheet' });
       const av = summary.find((x) => x.id === p.id).available;
       if (qty > av) throw new HttpError(409, `Only ${Math.max(0, av)} ${p.unit} of ${p.name} available`);
@@ -133,6 +134,8 @@ module.exports = function register(r) {
     const o = find('orders', body.orderId, 'Order');
     if (o.status !== 'Approved') throw new HttpError(409, `Order is ${o.status}, only approved orders can be dispatched`);
     const d = find('distributors', o.distributorId, 'Distributor');
+    const demo = !!db.company.demo;
+    if (!demo && !db.company.gstin) throw new HttpError(409, 'Enter the company GSTIN in Company settings before making invoices');
     const vehicle = str(body.vehicle, 'Vehicle number', { max: 20 }).toUpperCase();
     const driver = str(body.driver, 'Driver name & phone', { max: 80 });
     const transporter = str(body.transporter, 'Transporter', { required: false, max: 80 }) || 'Own truck';
@@ -151,8 +154,10 @@ module.exports = function register(r) {
     const fy = fyLabel(t);
     db.counters['INV' + fy] = (db.counters['INV' + fy] || 0) + 1;
     const ino = `RP/${fy}/${String(db.counters['INV' + fy]).padStart(4, '0')}`;
-    const ewb = total > 50000 ? String(Math.floor(100000000000 + Math.random() * 899999999999)) : '';
-    const inv = { id: ino, no: ino, date: t, distributorId: d.id, orderId: o.id, dispatchId: dno, lines, taxable, cgst: intra ? round2(gst / 2) : 0, sgst: intra ? round2(gst / 2) : 0, igst: intra ? 0 : gst, total, roundOff: round2(total - taxable - gst), irn: db.company.eInvoice ? crypto.randomBytes(32).toString('hex') : '', ackNo: db.company.eInvoice ? String(Date.now()).padEnd(15, '0') : '', ewayBill: ewb, dueDate: addDays(t, d.creditDays), placeOfSupply: d.state };
+    // Made-up e-way bill and IRN numbers are for the demo only. Live: type the number from the e-way bill portal.
+    const ewb = demo ? (total > 50000 ? String(Math.floor(100000000000 + Math.random() * 899999999999)) : '') : str(body.ewayBill, 'E-way bill number', { required: false, max: 15 });
+    if (!demo && ewb && !/^\d{12}$/.test(ewb)) throw new HttpError(400, 'An e-way bill number has 12 digits');
+    const inv = { id: ino, no: ino, date: t, distributorId: d.id, orderId: o.id, dispatchId: dno, lines, taxable, cgst: intra ? round2(gst / 2) : 0, sgst: intra ? round2(gst / 2) : 0, igst: intra ? 0 : gst, total, roundOff: round2(total - taxable - gst), irn: demo && db.company.eInvoice ? crypto.randomBytes(32).toString('hex') : '', ackNo: demo && db.company.eInvoice ? String(Date.now()).padEnd(15, '0') : '', ewayBill: ewb, dueDate: addDays(t, d.creditDays), placeOfSupply: d.state };
     db.invoices.push(inv);
     db.dispatches.push({ id: dno, no: dno, date: t, ts, orderId: o.id, distributorId: d.id, vehicle, driver, transporter, ewayBill: ewb, invoiceId: ino, status: 'In transit', deliveredOn: null, userId: user.id });
     for (const l of o.lines) stock.post({ ts, date: t, type: 'DISPATCH', itemType: 'product', itemId: l.productId, qty: -l.qty, unit: l.unit, location: P[l.productId].location, ref: dno, refType: 'dispatch', userId: user.id, note: `${o.no} → ${d.name}` });

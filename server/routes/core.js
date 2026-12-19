@@ -3,7 +3,7 @@ const store = require('../db');
 const auth = require('../auth');
 const audit = require('../services/audit');
 const stock = require('../services/stock');
-const { HttpError, nowTs } = require('../util');
+const { HttpError, nowTs, clientIp } = require('../util');
 const { can, ROLES } = require('../permissions');
 const { num, str, find, maps, userName } = require('./helpers');
 
@@ -34,6 +34,7 @@ module.exports = function register(r) {
     if (!u) throw new HttpError(404, 'No user for that role');
     return { token: auth.issue(u), user: auth.publicUser(u) };
   });
+  r.get('/api/public/config', null, () => ({ signIn: 'demo' }));
   r.get('/api/me', 'auth', ({ user }) => {
     const db = store.get();
     return { user: auth.publicUser(user), company: db.company, meta: db.meta, roles: Object.fromEntries(Object.entries(ROLES).map(([k, v]) => [k, v.name])) };
@@ -181,9 +182,11 @@ module.exports = function register(r) {
   r.post('/api/public/enquiry', null, ({ body, req }) => {
     const db = store.get();
     if (body.website) return { ok: true, ref: 'ENQ-00000' }; // honeypot: bots fill hidden fields
-    const ip = req.socket.remoteAddress || '';
+    const ip = clientIp(req);
     const hits = (ENQ_HITS.get(ip) || []).filter((t) => Date.now() - t < 3600000);
     if (hits.length >= 5) throw new HttpError(429, 'Too many enquiries from this connection. Please call us instead.');
+    const all = (ENQ_HITS.get('*') || []).filter((t) => Date.now() - t < 3600000);
+    if (all.length >= 60) throw new HttpError(429, 'We are receiving a lot of enquiries. Please call us instead.');
     const phone = str(body.phone, 'Phone', { max: 20 });
     if (!/^[+\d][\d\s-]{8,15}$/.test(phone)) throw new HttpError(400, 'Please enter a valid phone number');
     const e = { id: store.nextNo('ENQ', 'ENQ'), ts: nowTs(), name: str(body.name, 'Name', { max: 80 }), business: str(body.business, 'Business name', { max: 120 }), city: str(body.city, 'City', { max: 60 }), phone, interest: str(body.interest, 'Interest', { required: false, max: 40 }) || 'All of these', message: str(body.message, 'Message', { required: false, max: 1000 }), status: 'New', source: 'Website' };
@@ -191,6 +194,7 @@ module.exports = function register(r) {
     db.enquiries = db.enquiries || [];
     db.enquiries.push(e);
     hits.push(Date.now()); ENQ_HITS.set(ip, hits);
+    all.push(Date.now()); ENQ_HITS.set('*', all);
     audit.log(null, 'create', 'Enquiry', e.id, `Website enquiry from ${e.business}, ${e.city}`);
     store.save();
     return { ok: true, ref: e.id };

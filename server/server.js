@@ -14,13 +14,15 @@ const { Router } = require('./router');
 const zlib = require('zlib');
 const { HttpError } = require('./util');
 
+// Only set when testing against the local sign-in emulator
+const EMULATOR = process.env.FIREBASE_AUTH_EMULATOR_HOST ? ` http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}` : '';
 // Security headers on every response. Scripts only from this server; fonts from Google Fonts.
 const SECURITY = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'same-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://images.unsplash.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+  'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://images.unsplash.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com${EMULATOR}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`,
 };
 const COMPRESSIBLE = /json|javascript|css|html|svg/;
 function write(req, res, status, headers, body) {
@@ -37,6 +39,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 
 function buildRouter() {
   const r = new Router();
+  if (store.isCloud()) require('./routes/cloud')(r); // first, so these replace the demo versions
   require('./routes/core')(r);
   require('./routes/ops')(r);
   require('./routes/sales')(r);
@@ -55,8 +58,8 @@ function send(req, res, status, data, headers = {}) {
 }
 
 function readBody(req) {
-  // On Vercel the platform may already have parsed the body
-  if (process.env.VERCEL && req.body !== undefined) {
+  // Vercel and Cloud Functions have already parsed the body
+  if (req.body !== undefined) {
     if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return Promise.resolve(req.body);
     try { return Promise.resolve(req.body ? JSON.parse(String(req.body)) : {}); } catch { return Promise.reject(new HttpError(400, 'Invalid JSON')); }
   }
@@ -86,7 +89,7 @@ function serveStatic(req, res, pathname) {
 
 /** The request handler on its own, so it can run as a serverless function (see api/index.js). */
 function createHandler() {
-  store.load();
+  if (!store.isCloud()) store.load();
   const router = buildRouter();
   return async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -99,11 +102,19 @@ function createHandler() {
     try {
       const m = router.match(req.method, pathname);
       if (!m) throw new HttpError(404, 'No such API endpoint');
-      const user = auth.userFromRequest(req);
+      await store.sync();
+      const user = await auth.userFromRequest(req);
       router.authorize(m.route, user);
       const body = ['POST', 'PUT'].includes(req.method) ? await readBody(req) : {};
       const query = Object.fromEntries(url.searchParams.entries());
-      const data = await m.route.handler({ req, user, params: m.params, query, body });
+      const ctx = { req, user, params: m.params, query, body };
+      // Changes run on a private copy that is kept only if it is saved. Who may do it is checked again on the
+      // latest data. Handlers marked `own` (they talk to Firebase Auth) look after this themselves.
+      const data = req.method === 'GET' || m.route.handler.own ? await m.route.handler(ctx) : await store.mutate(() => {
+        const me = user && store.get().users.find((u) => u.id === user.id && u.active);
+        router.authorize(m.route, me);
+        return m.route.handler({ ...ctx, user: me || null });
+      });
       send(req, res, 200, data === undefined ? { ok: true } : data);
     } catch (e) {
       const status = e.status || 500;

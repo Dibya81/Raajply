@@ -2,7 +2,12 @@
 const store = require('../db');
 const { round2, today, daysBetween, monthKey, sum } = require('../util');
 
-const OPENING = { bank: 12000000, cash: 300000 };
+const DEMO_OPENING = { bank: 12000000, cash: 300000 };
+/** Opening balances on the day the books start. Sample figures only ever appear in the demo. */
+function opening() {
+  const c = store.get().company;
+  return c.demo ? DEMO_OPENING : { bank: c.openingBank || 0, cash: c.openingCash || 0 };
+}
 
 /** Allocate each distributor's receipts to their invoices oldest-first (FIFO). */
 function invoiceStatuses() {
@@ -95,7 +100,7 @@ function book(kind) {
   const db = store.get();
   const rows = [];
   const start = db.meta.dataFrom;
-  rows.push({ date: start, particulars: 'Opening balance', ref: '—', in: OPENING[kind], out: 0 });
+  rows.push({ date: start, particulars: 'Opening balance', ref: '—', in: opening()[kind], out: 0 });
   const want = (mode) => (kind === 'cash' ? isCash(mode) : !isCash(mode));
   const dist = Object.fromEntries(db.distributors.map((d) => [d.id, d.name]));
   const sup = Object.fromEntries(db.suppliers.map((d) => [d.id, d.name]));
@@ -148,4 +153,4 @@ function hsnSummary(from, to) {
   return Object.values(m).map((r) => ({ ...r, taxable: Math.round(r.taxable), cgst: Math.round(r.cgst), sgst: Math.round(r.sgst), igst: Math.round(r.igst) })).sort((a, b) => b.taxable - a.taxable);
 }
 
-module.exports = { OPENING, invoiceStatuses, distributorSummaries, distributorLedger, billStatuses, book, monthly, hsnSummary, bucketOf };
+module.exports = { opening, invoiceStatuses, distributorSummaries, distributorLedger, billStatuses, book, monthly, hsnSummary, bucketOf };

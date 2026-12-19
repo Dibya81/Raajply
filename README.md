@@ -66,7 +66,12 @@ P&L in Schedule III shape (monthly), **trial balance** (Dr = Cr check), **GSTR-3
 HSN summary, **TDS working** (194Q / 194C), debtor & creditor **ageing** with DSO/DPO and the **MSME 43B(h)** 45-day watch,
 cash & bank books, closing-stock valuation note (AS-2), a statutory **due-date calendar**, and **Send to Tally**.
 
-## Deploy on Vercel
+## Live system on Firebase
+
+The same software also runs on Firebase with a real database and staff logins. See [docs/FIREBASE.md](docs/FIREBASE.md).
+The local demo still needs nothing but Node.js.
+
+## Deploy on Vercel (demo only)
 
 The repo is Vercel-ready (`vercel.json` + `api/index.js`): static files are served from `public/`, every `/api/*` call runs the same Node router as a serverless function.
 
