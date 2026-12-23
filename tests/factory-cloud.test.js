@@ -1,4 +1,5 @@
 'use strict';
+const HERE = { name: 'Tester', device: 'Test phone', loc: { lat: 12.95, lon: 77.22, acc: 20 } };
 // The factory app on Firestore, against the local emulator only (npm run test:cloud). All names are invented.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -30,7 +31,7 @@ function main() {
     await fetch(`http://${FS}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
     await instance().writeSheet(sheet);
     [A, B] = await Promise.all([serve(), serve()]);
-    const r = await call(A, 'POST', '/login', { role: 'admin' }); good(r); admin = r.set.split(';')[0]; assert.match(r.set, /HttpOnly.*Secure/);
+    const r = await call(A, 'POST', '/login', { ...HERE, role: 'admin' }); good(r); admin = r.set.split(';')[0]; assert.match(r.set, /HttpOnly.*Secure/);
   });
   test.after(async () => { procs.forEach((p) => p.kill()); await require('firebase-admin/app').getApps()[0]?.delete(); fs.rmSync(dir, { recursive: true, force: true }); });
 
@@ -96,8 +97,8 @@ function main() {
   });
   test('wrong PINs are counted across servers', async () => {
     good(await call(A, 'POST', '/pins', { role: 'finance', pin: '135790', key: KEY }, admin));
-    for (let i = 0; i < 5; i++) assert.match((await call(i % 2 ? A : B, 'POST', '/login', { role: 'finance', pin: '000090' })).data.error, /Wrong PIN/);
-    for (const s of [A, B]) assert.match((await call(s, 'POST', '/login', { role: 'finance', pin: '135790' })).data.error, /Too many/);
+    for (let i = 0; i < 5; i++) assert.match((await call(i % 2 ? A : B, 'POST', '/login', { ...HERE, role: 'finance', pin: '000090' })).data.error, /Wrong PIN/);
+    for (const s of [A, B]) assert.match((await call(s, 'POST', '/login', { ...HERE, role: 'finance', pin: '135790' })).data.error, /Too many/);
   });
 
   test('an unchanged sheet keeps its data and only moves the time it was read', async () => {

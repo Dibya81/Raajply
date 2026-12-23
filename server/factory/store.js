@@ -8,7 +8,7 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { today } = require('../util');
 const cloud = process.env.ERP_STORE === 'firestore';
-const EMPTY = { seq: 0, orders: [], status: {}, adds: [], counts: {}, workers: [], att: {}, amounts: {}, payments: [], expenses: [], balances: {}, machines: [], lists: {}, pins: {}, tries: {}, log: [], done: [], secret: '' };
+const EMPTY = { seq: 0, orders: [], status: {}, adds: [], counts: {}, workers: [], att: {}, amounts: {}, payments: [], expenses: [], balances: {}, machines: [], lists: {}, pins: {}, tries: {}, press: [], reports: [], sales: [], journal: [], cats: null, company: {}, devices: {}, logins: [], site: null, mark: '', vapid: null, log: [], done: [], secret: '' };
 const fresh = (x) => ({ ...structuredClone(EMPTY), ...x });
 
 let cur = null; // { rev, data }
@@ -40,7 +40,7 @@ async function read() {
     const h = (await head().get()).data() || { rev: 0, parts: {} };
     if (!cur || cur.rev !== h.rev) cur = await db().runTransaction(async (tx) => { const x = (await tx.get(head())).data() || { rev: 0, parts: {} }; return { rev: x.rev, parts: x.parts, data: fresh(await fromCloud(tx, x.parts)) }; }, { readOnly: true });
   }
-  if (!cur.data.secret) await change((d) => { d.secret ||= crypto.randomBytes(32).toString('hex'); return { files: [] }; });
+  if (!cur.data.secret || !cur.data.vapid) await change((d) => { d.secret ||= crypto.randomBytes(32).toString('hex'); d.vapid ||= require('./push').keys(); return { files: [] }; });
   return cur.data;
 }
 
@@ -88,4 +88,6 @@ async function writeSheet(x, same) {
   if (same) return void (await db().doc('factory/sheet').update({ at: x.at }));
   const l = pieces('sheetcopy', JSON.stringify(x)), w = db().batch(); for (const [ref, y] of l) w.set(ref, y); w.set(db().doc('factory/sheet'), { n: l.length, at: x.at }); await w.commit();
 }
-module.exports = { cloud, read, change, readFile, readSheet, writeSheet };
+/** Goes up with every change, so a page knows when to read again. */
+const rev = () => cur?.rev || 0;
+module.exports = { rev, cloud, read, change, readFile, readSheet, writeSheet };

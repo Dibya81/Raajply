@@ -1,8 +1,8 @@
 import { $, $$, html, raw, ic, fmt, rs, short, api, toast, busy, panel, ask, field, chips, bars, steps, photoField, addDays, dmy, long, mm, plural } from './ui.js';
 import { me, render, action, refreshMe } from './app.js';
 
-const opt = (l, f = (x) => x) => l.map((x) => [x, f(x)]);
-const board = (need) => [
+export const opt = (l, f = (x) => x) => l.map((x) => [x, f(x)]);
+export const board = (need) => [
   { key: 'item', title: 'Which item?', options: opt(me.lists.item) },
   { key: 'th', title: 'How thick?', options: opt(me.lists.th, mm) },
   { key: 'size', title: 'What size?', options: opt(me.lists.size, (x) => `${x} ft`.replace('0.81 ft', '0.81 m')) },
@@ -11,38 +11,12 @@ const board = (need) => [
   { key: 'brand', title: 'Which brand?', options: opt(me.lists.brand), skip: 'No brand' },
   { key: 'n', title: 'How many sheets?', number: true, save: need === 'order' ? 'Add to order' : 'Save' },
 ];
-const what = (l) => `${l.item} ${mm(l.th)}, ${l.size}`, kind = (l) => [l.grade, l.face, l.brand].filter(Boolean).join(', ');
+export const what = (l) => `${l.item} ${mm(l.th)}, ${l.size}`;
+export const kind = (l) => [l.grade, l.face, l.brand].filter(Boolean).join(', ');
 const quick = (list) => list.slice(0, 3).map((t) => ({ label: what(t), set: { item: t.item, th: t.th, size: t.size } }));
 
-/* ---------- Orders ---------- */
-const STEPS = ['New', 'Making', 'Ready', 'Delivered']; let step = 'New';
-export async function orders(el, ok) {
-  const list = await api('/orders'); if (!ok()) return; const n = (s) => list.filter((o) => o.status === s).length, see = list.filter((o) => o.status === step);
-  el.innerHTML = String(html`<div class="tabs" role="group" aria-label="Order step">${STEPS.map((s) => html`<button data-s="${s}" aria-pressed="${s === step}">${s}<small>${n(s)}</small></button>`)}</div>
-    ${see.map((o) => html`<article class="order"><div class="h"><div><h2>${o.party}</h2><small class="t2">Order ${o.no}, ${dmy(o.date)}${o.source === 'sheet' ? ', from the sheet' : ''}</small></div><b class="num">${plural(o.n, 'sheet')}</b></div>
-      <ul>${o.lines.map((l) => html`<li><span><b>${what(l)}</b> ${kind(l)}</span><span class="num">${fmt(l.n)}</span></li>`)}</ul>${o.note ? html`<p class="t2" style="margin-bottom:12px">${o.note}</p>` : ''}
-      <div class="seg" role="group" aria-label="Where is order ${o.no}?">${STEPS.map((s) => html`<button data-k="${o.key}" data-to="${s}" aria-pressed="${s === o.status}">${s}</button>`)}</div>
-      ${o.source === 'app' && o.status !== 'Delivered' ? html`<button class="btn sm" style="margin-top:12px" data-del="${o.key}">Remove order</button>` : ''}</article>`)}
-    ${see.length ? '' : html`<div class="empty"><b>${{ New: 'No new orders', Making: 'Nothing is being made', Ready: 'Nothing is waiting to go', Delivered: 'Nothing marked delivered yet' }[step]}</b>${step === 'New' ? 'Press New order to add one.' : 'Tap a step on an order to move it here.'}</div>`}`);
-  $$('[data-s]', el).forEach((b) => { b.onclick = () => { step = b.dataset.s; render(); }; });
-  $$('[data-to]', el).forEach((b) => { b.onclick = () => { const o = list.find((x) => x.key === b.dataset.k); if (o.status === b.dataset.to) return; busy(b, async () => { await api('/orders/status', { key: o.key, status: b.dataset.to }); toast(`Order ${o.no}: ${b.dataset.to}`, async () => { await api('/orders/status', { key: o.key, undo: true }); render(); }); await render(); }); }; });
-  $$('[data-del]', el).forEach((b) => { b.onclick = async () => { const o = list.find((x) => x.key === b.dataset.del); if (await ask('Remove this order?', `Order ${o.no} for ${o.party}.`, 'Remove')) busy(b, async () => { await api('/orders/delete', { key: o.key }); toast('Order removed'); await render(); }); }; });
-  action('New order', 'plus', newOrder);
-}
-function newOrder() {
-  steps('New order', [{ key: 'party', title: 'Who is it for?', options: opt(me.lists.party), wide: true }], ({ party }, p) => {
-    const lines = [];
-    const addLine = () => steps('Add item', board('order'), (l, q) => { q.close(); lines.push(l); draw(); });
-    const draw = () => {
-      p.set(party, html`${lines.length ? html`<div class="list">${lines.map((l, i) => html`<div class="li"><div><b>${what(l)}</b><small>${kind(l)}</small></div><b class="num">${fmt(l.n)}</b><button class="ib" data-x="${i}" aria-label="Remove ${what(l)}">${ic('x', 'sm')}</button></div>`)}</div>` : html`<p class="t2">What do they want?</p>`}
-        <button class="btn full" id="more" style="margin-top:16px">${ic('plus', 'sm')}${lines.length ? 'Add another item' : 'Add item'}</button><form>${lines.length ? html`${field('Note, if any', 'note', 'maxlength="200"', note)}<button class="btn dark full big">Save order, ${plural(lines.reduce((t, l) => t + l.n, 0), 'sheet')}</button>` : ''}</form>`);
-      const f = $('form', p.el), keep = () => { note = f.note?.value || note; };
-      $('#more', p.el).onclick = () => { keep(); addLine(); }; $$('[data-x]', p.el).forEach((b) => { b.onclick = () => { keep(); lines.splice(b.dataset.x, 1); draw(); }; });
-      f.onsubmit = (e) => { e.preventDefault(); busy($('.dark', f), async () => { const r = await api('/orders', { party, note: f.note.value, lines }); p.close(); step = 'New'; toast(`Order ${r.no} saved`); await render(); }); };
-    };
-    let note = ''; draw(); addLine();
-  });
-}
+export { orders } from './orders.js';
+export { press, reports } from './press.js';
 
 /* ---------- Workers ---------- */
 const PAY = [['hour', 'By the hour'], ['day', 'By the day'], ['week', 'By the week'], ['month', 'By the month']], PER = { hour: 'an hour', day: 'a day', week: 'a week', month: 'a month' };
@@ -142,24 +116,24 @@ function type(x, g) {
 }
 
 /* ---------- Expenses ---------- */
-const TYPE = { raw: 'Raw material', store: 'Store' }; let mon = null;
-export const expenseRow = (e, del) => html`<div class="li"><div><b>${e.cat}</b><small>${[dmy(e.date), TYPE[e.type], e.machineName, e.note].filter(Boolean).join(', ')}</small></div>${e.photo ? html`<a class="ib" href="/api/f/file/${e.photo}" target="_blank" rel="noopener" aria-label="See the bill">${ic('receipt', 'sm')}</a>` : ''}<b class="num">${rs(e.amount)}</b>${del ? html`<button class="ib" data-x="${e.id}" aria-label="Remove ${e.cat} ${rs(e.amount)}">${ic('x', 'sm')}</button>` : ''}</div>`;
+let mon = null; const typeName = (k) => me.types.find((x) => x.key === k)?.name || 'Other';
+export const expenseRow = (e, del) => html`<div class="li"><div><b>${e.cat}</b><small>${[dmy(e.date), typeName(e.type), e.machineName, e.note].filter(Boolean).join(', ')}</small></div>${e.photo ? html`<a class="ib" href="/api/f/file/${e.photo}" target="_blank" rel="noopener" aria-label="See the bill">${ic('receipt', 'sm')}</a>` : ''}<b class="num">${rs(e.amount)}</b>${del ? html`<button class="ib" data-x="${e.id}" aria-label="Remove ${e.cat} ${rs(e.amount)}">${ic('x', 'sm')}</button>` : ''}</div>`;
 export async function expenses(el, ok) {
   mon ||= me.today.slice(0, 7); const first = `${mon}-01`, d = new Date(`${first}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + 1); const last = addDays(d.toISOString().slice(0, 10), -1);
   const l = await api(`/expenses?from=${first}&to=${last}`); if (!ok()) return; const sum = (t) => l.filter((e) => e.type === t).reduce((x, e) => x + e.amount, 0);
-  el.innerHTML = String(html`<div class="tiles" style="grid-template-columns:1fr 1fr"><button class="tile" data-t="raw" style="min-height:96px"><b>+ Raw material</b><br><small class="t2">Veneer, resin, wood</small></button><button class="tile" data-t="store" style="min-height:96px"><b>+ Store</b><br><small class="t2">Parts, service, tools</small></button></div>
+  el.innerHTML = String(html`<div class="tiles" style="grid-template-columns:1fr 1fr">${me.types.map((x) => html`<button class="tile" data-t="${x.key}" style="min-height:96px"><b>+ ${x.name}</b><br><small class="t2">${x.items.slice(0, 3).join(', ')}</small></button>`)}</div>
     <section><div class="daybar"><button class="ib" id="pm" aria-label="Month before">${ic('chevronLeft')}</button><b>${dmy(first, { month: 'long', year: 'numeric' })}</b><button class="ib" id="nm" aria-label="Next month" ${mon === me.today.slice(0, 7) ? raw('disabled') : ''}>${ic('chevronRight')}</button></div>
-    <div class="stats" style="margin:16px 0 22px"><div class="stat"><strong>${short(sum('raw'))}</strong><span>raw material</span></div><div class="stat"><strong>${short(sum('store'))}</strong><span>store</span></div></div>
-    ${l.length ? html`<div class="list">${l.map((e) => expenseRow(e, me.role === 'admin' || Date.now() - e.at < 864e5))}</div>` : html`<div class="empty"><b>No expenses this month</b>Press Raw material or Store to add one.</div>`}</section>`);
+    <div class="stats" style="margin:16px 0 22px">${me.types.map((x) => html`<div class="stat"><strong>${short(sum(x.key))}</strong><span>${x.name.toLowerCase()}</span></div>`)}</div>
+    ${l.length ? html`<div class="list">${l.map((e) => expenseRow(e, me.role === 'admin' || Date.now() - e.at < 864e5))}</div>` : html`<div class="empty"><b>No expenses this month</b>Tap a kind above to add one.</div>`}</section>`);
   $('#action').innerHTML = ''; $('.fab')?.remove(); $$('[data-t]', el).forEach((b) => { b.onclick = () => addExpense(b.dataset.t); });
   const mv = (n) => { const x = new Date(`${first}T00:00:00Z`); x.setUTCMonth(x.getUTCMonth() + n); mon = x.toISOString().slice(0, 7); render(); }; $('#pm').onclick = () => mv(-1); $('#nm').onclick = () => mv(1); wireDelete(el);
 }
 export function wireDelete(el) { $$('[data-x]', el).forEach((b) => { b.onclick = async () => { if (await ask('Remove this expense?', 'It will be taken out of the accounts too.', 'Remove')) busy(b, async () => { await api('/expenses/delete', { id: b.dataset.x }); toast('Expense removed'); await render(); }); }; }); }
 export function addExpense(type, machine) {
-  steps(TYPE[type], [{ key: 'cat', title: type === 'raw' ? 'Which raw material?' : 'What was it for?', options: opt(me.cats[type]) }], ({ cat }, p) => {
+  steps(typeName(type), [{ key: 'cat', title: type === 'raw' ? 'Which raw material?' : 'What was it for?', options: opt(me.types.find((x) => x.key === type).items) }], ({ cat }, p) => {
     let photo = null;
     p.set(cat, html`<form autocomplete="off"><label class="f" style="margin:0"><span style="text-align:center">How much? (₹)</span><input class="bignum" name="amount" inputmode="decimal" placeholder="0" required></label>
-      ${type === 'store' && me.machines.length ? html`<p class="fl">For which machine?</p>${chips('machine', [['', 'None'], ...me.machines.map((m) => [m.id, m.name])], machine || '')}` : ''}${field('Note, if any', 'note', 'maxlength="160" placeholder="Shop, quantity, reason"')}${field('Date', 'date', `type="date" max="${me.today}" required`, me.today)}
+      ${type !== 'raw' && me.machines.length ? html`<p class="fl">For which machine?</p>${chips('machine', [['', 'None'], ...me.machines.map((m) => [m.id, m.name])], machine || '')}` : ''}<p class="fl">How was it paid?</p>${chips('mode', opt(['Cash', 'UPI', 'Bank', 'Cheque']), 'Cash')}${field('Note, if any', 'note', 'maxlength="160" placeholder="Shop, quantity, reason"')}${field('Date', 'date', `type="date" max="${me.today}" required`, me.today)}
       <label class="photo"><span class="ph">${ic('receipt')}</span><span>Photo of the bill</span><input type="file" accept="image/*" aria-label="Photo of the bill"></label><button class="btn dark full big">Save</button></form>`);
     const f = $('form', p.el); f.amount.focus(); photoField($('.photo', f), (u) => { photo = u; });
     f.onsubmit = (e) => { e.preventDefault(); const v = Object.fromEntries(new FormData(f)); busy($('.dark', f), async () => { const r = await api('/expenses', { ...v, amount: v.amount.replace(/,/g, ''), type, cat, photo }); p.close(); toast(`${rs(v.amount.replace(/,/g, ''))} saved`, async () => { await api('/expenses/delete', { id: r.id }); render(); }); await render(); }); };

@@ -25,7 +25,7 @@ function by(list, f) {
 
 function analytics(s, a, from, to, today) {
   const all = C.bills(s, a), B = all.filter((b) => inR(b.date, from, to)), allLines = saleLines(all), L = allLines.filter((l) => inR(l.date, from, to));
-  const P = s.pressed.filter((p) => inR(p.date, from, to)).map((p) => ({ ...p, ft: p.n * area(p.size) })), money = C.money(s, a, from, to);
+  const P = C.pressed(s, a).filter((p) => inR(p.date, from, to)).map((p) => ({ ...p, ft: p.n * area(p.size) })), money = C.money(s, a, from, to);
   const start = s.inward.reduce((d, x) => (x.date < d ? x.date : d), '9999'), inward = [...s.inward, ...a.adds].filter((x) => inR(x.date, from, to));
 
   const top = by(allLines, (l) => l.item).slice(0, 4).map((x) => x.k), ms = Object.fromEntries(months(from, to).map((k) => [k, { k, pressed: 0, reface: 0, inward: k < month(start) ? null : 0, sold: 0, taxable: 0, gst: 0, billed: 0, bills: 0, noAmount: 0, items: {} }]));
@@ -67,7 +67,7 @@ function analytics(s, a, from, to, today) {
     rates: Object.values(rates).map((x) => ({ k: x.k, n: x.n, rate: x.ft ? x.v / x.ft : 0 })).sort((x, y) => y.n - x.n),
     pressed: { n: sum(P, (p) => p.n), reface: sum(P, (p) => p.reface), days: new Set(P.filter((p) => p.n).map((p) => p.date)).size, by: D(P.filter((p) => p.n), { ...kinds, team: (l) => l.team, shift: (l) => shift(l.shift) }) },
     inward: sum(inward, (x) => x.n), orders: by(s.orders.concat(a.orders).filter((o) => inR(o.date || '', from, to)).flatMap((o) => o.lines), (l) => l.item),
-    parties, stock, checks, money: { raw: money.raw, store: money.store, wages: money.wages, out: money.out, in: money.in, cats: money.cats, machines: Object.entries(mach).map(([k, n]) => ({ k, n })).sort((x, y) => y.n - x.n) },
+    parties, stock, checks, money: { raw: money.raw, store: money.store, other: money.other, wages: money.wages, out: money.out, in: money.in, cats: money.cats, machines: Object.entries(mach).map(([k, n]) => ({ k, n })).sort((x, y) => y.n - x.n) },
   };
 }
 module.exports = { analytics, saleLines, area };

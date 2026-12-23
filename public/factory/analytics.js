@@ -81,7 +81,7 @@ const V = {
   },
   profit(d) {
     const x = d.sales, m = d.money, left = x.taxable - m.out, of = (n) => (x.taxable ? pct(n / x.taxable) : ''), missing = x.priced < x.bills;
-    const row = (l, n) => [l, rs(n), of(n)], costs = [{ k: 'Raw material', n: m.raw }, { k: 'Store and machines', n: m.store }, { k: 'Wages', n: m.wages }];
+    const row = (l, n) => [l, rs(n), of(n)], costs = [{ k: 'Raw material', n: m.raw }, { k: 'Store and machines', n: m.store }, { k: 'Wages', n: m.wages }, ...(m.other ? [{ k: 'Other', n: m.other }] : [])];
     if (!m.out) return html`${note('No costs are written for these dates', 'Profit needs both sides. The sheet has sales but no costs. Once Production adds expenses and attendance, this page shows each cost as a percentage of sales, and what is left.')}<div class="stats">${stat(short(x.taxable), 'sales before GST')}${stat(short(m.in), 'money received')}</div>`;
     return html`${missing ? note(`${x.bills - x.priced} of ${x.bills} bills have no amount`, 'Sales are higher than shown here, so do not read this as the final profit yet.') : ''}<div class="stats">${stat(short(x.taxable), 'sales before GST')}${stat(short(m.out), 'costs written')}${stat(short(left), 'left')}${stat(of(left) || 'none', 'left, after the costs written so far')}</div>
       ${sec('Sales to profit', 'Each line as a percentage of sales', table(['', 'Rupees', 'Of sales'], [row('Sales before GST', x.taxable), ...costs.map((c) => row(c.k, c.n)), row('Total costs', m.out), row('Left', left)]))}

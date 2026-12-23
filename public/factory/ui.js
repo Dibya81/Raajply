@@ -24,7 +24,7 @@ export async function api(path, body) {
   let r; try { r = await fetch(`/api/f${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}); } catch { if (body) lost = { k, rid }; throw new Error('No internet. Please try again.'); }
   if (body) lost = null;
   const x = await r.json().catch(() => ({ error: 'Something went wrong. Please try again.' }));
-  if (!r.ok) { if (r.status === 401 && !['/login', '/roles'].includes(path)) dispatchEvent(new Event('signedout')); throw Object.assign(new Error(x.error), { status: r.status }); }
+  if (!r.ok) { if (r.status === 401 && !['/login', '/roles'].includes(path)) dispatchEvent(new Event('signedout')); if (r.status === 428) dispatchEvent(new Event('locate')); throw Object.assign(new Error(x.error), { status: r.status }); }
   return x;
 }
 const toasts = document.getElementById('toasts');
@@ -54,6 +54,24 @@ export function ask(title, text, yes) {
   return new Promise((ok) => { const p = panel(title, html`<p class="t2">${text}</p><div class="two"><button class="btn" id="no">Go back</button><button class="btn dark" id="yes">${yes}</button></div>`); let a = false; $('#no', p.el).onclick = p.close; $('#yes', p.el).onclick = () => { a = true; p.close(); }; p.el.addEventListener('close', () => ok(a)); });
 }
 export const field = (label, name, attrs = '', value = '', hint = '') => html`<label class="f"><span>${label}</span><input name="${name}" value="${value}" ${raw(attrs)}>${hint ? html`<small>${hint}</small>` : ''}</label>`;
+/** A list to choose from. options: text, or [value, text] */
+export const sel = (label, name, options, value = '', none = '', attrs = '') => html`<label class="f"><span>${label}</span><select name="${name}" ${raw(attrs)}>${none ? html`<option value="">${none}</option>` : ''}${options.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; return html`<option value="${v}" ${String(v) === String(value) ? raw('selected') : ''}>${t}</option>`; })}</select></label>`;
+/** Bars lying down, longest first is up to the caller. rows: [{ k, n, n2 }] */
+export function hbars(rows, { value = fmt, two = null } = {}) {
+  const max = Math.max(1, ...rows.flatMap((r) => [r.n, r.n2 || 0]));
+  return html`${two ? html`<div class="legend"><span><i></i>${two[0]}</span><span><i class="lt"></i>${two[1]}</span></div>` : ''}<div class="hb">${rows.map((r) => html`<div><span>${r.k}</span><b class="num">${value(r.n)}</b><i style="width:${Math.max(r.n > 0 ? 0.6 : 0, (r.n / max) * 100)}%"></i>${two ? html`<i class="lt" style="width:${Math.max(r.n2 > 0 ? 0.6 : 0, ((r.n2 || 0) / max) * 100)}%"></i><small class="num">${value(r.n2 || 0)}</small>` : ''}</div>`)}</div>`;
+}
+/** A file Excel opens. Text that Excel could run as a formula is made harmless. */
+export function csvFile(name, rows) {
+  const q = (v) => { let t = String(v ?? ''); if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
+  const u = URL.createObjectURL(new Blob([`\ufeff${rows.map((l) => l.map(q).join(',')).join('\r\n')}`], { type: 'text/csv' })), a = document.createElement('a'); a.href = u; a.download = `${name}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000);
+}
+const MT = { 3: 0.92, 4: 1.22, 6: 1.84, 7: 2.14, 8: 2.44 };
+export const lw = (size) => String(size || '').split('×'), metres = (size) => lw(size).map((x) => MT[x] || x);
+export const sqft = (size) => { const [l, w] = lw(size).map((x) => (Object.hasOwn(MT, x) ? +x : +x < 3 ? +x * 3.28084 : +x)); return l * w || 0; };
+export const sqm = (size) => { const [l, w] = metres(size).map(Number); return l * w || 0; };
+export const weekday = (d) => dmy(d, { weekday: 'long' });
+export const num = (v) => { const n = Number(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : 0; };
 export const chips = (name, options, value) => html`<div class="chips" role="radiogroup">${options.map(([v, t]) => html`<label class="chip"><input type="radio" name="${name}" value="${v}" ${String(v) === String(value) ? raw('checked') : ''}><span>${t}</span></label>`)}</div>`;
 
 /** Bars by day. series: [{ key, label, cls }] */

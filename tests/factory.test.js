@@ -66,7 +66,8 @@ const good = (r) => { assert.equal(r.status, 200, JSON.stringify(r.data)); retur
 const get = async (p, who = 'admin') => good(await call('GET', p, null, who));
 const post = async (p, b, who = 'admin') => good(await call('POST', p, b || {}, who));
 const refused = async (status, p, b, who = 'admin') => { const r = await call(b ? 'POST' : 'GET', p, b, who); assert.equal(r.status, status, `${p} ${who}: ${JSON.stringify(r.data)}`); };
-const enter = (role, more = {}, headers) => call('POST', '/login', { role, ...more }, null, headers);
+const HERE = { name: 'Tester', device: 'Test phone', loc: { lat: 12.95, lon: 77.22, acc: 20 } };
+const enter = (role, more = {}, headers) => call('POST', '/login', { ...HERE, role, ...more }, null, headers);
 /** Forget everything in memory, as a restart would. */
 const restart = () => { for (const k of Object.keys(require.cache)) if (k.includes(`${path.sep}server${path.sep}factory${path.sep}`)) delete require.cache[k]; };
 const tick = () => new Promise((r) => setTimeout(r, 4)); // the next change gets a later time
@@ -131,7 +132,7 @@ test('stock: counts, app orders and sheet orders', async () => {
 });
 
 test('stock: sheet rows after the day of a count still move it', () => {
-  const l = { item: 'PLY', th: '18 MM', size: '8×4' }, a = { orders: [], status: {}, adds: [], counts: { [BIG]: { date: '2026-12-15', at: 1, lines: [{ n: 50 }] } } };
+  const l = { item: 'PLY', th: '18 MM', size: '8×4' }, a = { sales: [], press: [], journal: [], orders: [], status: {}, adds: [], counts: { [BIG]: { date: '2026-12-15', at: 1, lines: [{ n: 50 }] } } };
   const s = { inward: [{ ...l, date: '2026-12-15', n: 9 }, { ...l, date: '2026-12-16', n: 10 }], orders: [], sales: [{ party: PA, lines: [{ ...l, date: '2026-12-14', n: 5 }, { ...l, date: '2026-12-17', n: 4 }] }] };
   assert.equal(C.stock(s, a).total, 56);
 });
@@ -203,8 +204,8 @@ test('dates that do not exist are refused', async () => {
 
 test('roles: each person only reaches their own pages', async () => {
   const R = 'from=2026-12-01&to=2026-12-18';
-  for (const p of [`/money?${R}`, `/bills?${R}`, '/parties', '/admin', '/lists/own']) await refused(403, p, null, 'production');
-  for (const p of ['/workers', '/godown', '/orders', '/machines', '/admin']) await refused(403, p, null, 'finance');
+  for (const p of [`/money?${R}`, `/bills?${R}`, '/parties', '/admin', '/lists/own', '/logins', '/bill/new', `/ledger?${R}`, `/analytics?${R}`]) await refused(403, p, null, 'production');
+  for (const p of ['/workers', '/godown', '/machines', '/admin', '/press', '/reports', '/wages', '/logins']) await refused(403, p, null, 'finance');
   await refused(403, '/expenses', { type: 'raw', cat: 'Logs', amount: 1 }, 'finance');
   for (const who of ['production', 'finance']) for (const p of ['/pins', '/idno', '/machines', '/lists']) await refused(403, p, { id: 1, role: 'admin', pin: '123490' }, who);
   await refused(403, '/payments', { party: PA, amount: 1 }, 'production');
@@ -218,6 +219,91 @@ test('photos are kept, and finance cannot open workers\' photos', async () => {
   assert.deepEqual((await call('GET', `/file/${f}`, null, 'production')).raw, jpg);
   await refused(403, `/file/${f}`, null, 'finance'); await refused(401, `/file/${f}`, null, null); await refused(404, '/file/../app.json');
   await refused(400, '/workers', { name: 'X', pay: 'day', photo: 'data:image/jpeg;base64,AAAA' });
+});
+
+const L18 = { item: 'PLY', th: '18 MM', size: '8×4' };
+test('part delivery: 50 ordered, 40 billed, 10 stay on the order, and each delivery has its own bill', async () => {
+  await count({ n: 200 }); const before = await stockOf(BIG), o = await order(PA, 50), find = async (who) => (await get('/orders', who)).find((x) => x.key === o.key);
+  const sale = (more = {}) => ({ orderKey: o.key, date: '2026-12-18', vehicle: 'KA 01 AB 1234', driver: 'Test Driver', lines: [{ ...L18, n: 40, amt: 40000 }], ...more });
+  const dc = (await get('/bill/new', 'finance')).dc;
+  await refused(400, '/sales', sale({ dc, lines: [{ ...L18, n: 51, amt: 1 }] }), 'finance'); await refused(400, '/sales', sale({ dc, vehicle: '' }), 'finance'); await refused(400, '/sales', sale({ dc: '101' }), 'finance'); // 101 is in the sheet
+  await refused(400, '/sales', sale({ dc, lines: [{ ...L18, n: 40, amt: 0 }] }), 'finance'); await refused(403, '/sales', sale({ dc }), 'production');
+  assert.equal((await find()).left, 50, 'a refused bill changes nothing');
+  await tick(); await post('/sales', sale({ dc }), 'finance');
+  let x = await find('finance'); assert.deepEqual([x.n, x.done, x.left, x.status, x.bills.length], [50, 40, 10, 'New', 1]);
+  const b = x.bills[0]; assert.deepEqual([b.taxable, b.gst, b.total, b.n, b.vehicle, b.driver], [40000, 7200, 47200, 40, 'KA 01 AB 1234', 'Test Driver']);
+  assert.ok(!('left' in b.lines[0]) && !('left' in b), 'the bill does not say what is left');
+  assert.equal(await stockOf(BIG), before - 40);
+  const seen = (await find('production')).bills[0]; assert.ok(!/47200|40000|7200|"amt"|"rate"/.test(JSON.stringify(seen)), 'Production sees no money');
+  assert.ok((await get('/admin')).waiting.some((w) => w.key === o.key && w.left === 10));
+  await refused(400, '/orders/delete', { key: o.key });
+  const dc2 = (await get('/bill/new', 'finance')).dc; assert.equal(Number(dc2), Number(dc) + 1); await refused(400, '/sales', sale({ dc: dc2, lines: [{ ...L18, n: 6, amt: 1 }, { ...L18, n: 6, amt: 1 }] }), 'finance');
+  const two = await post('/sales', sale({ dc: dc2, lines: [{ ...L18, n: 10, amt: 10000 }] }), 'finance');
+  x = await find(); assert.deepEqual([x.n, x.left, x.status, x.bills.length], [50, 0, 'Delivered', 2]); assert.equal(await stockOf(BIG), before - 50);
+  await post('/sales', sale({ id: two.id, dc: dc2, lines: [{ ...L18, n: 8, amt: 8000 }] }), 'finance'); x = await find(); assert.deepEqual([x.left, x.status], [2, 'New'], 'a corrected bill gives back what it did not take');
+  await post('/orders/status', { key: o.key, status: 'Closed' }); x = await find(); assert.deepEqual([x.left, x.short, x.status], [0, 2, 'Delivered']); assert.equal(await stockOf(BIG), before - 48);
+  await post('/orders/status', { key: o.key, undo: true }); assert.equal((await find()).left, 2);
+  for (const y of (await find()).bills) await post('/sales/delete', { id: y.id }, 'finance'); assert.equal(await stockOf(BIG), before); await post('/orders/delete', { key: o.key });
+});
+
+test('pressing report: rows count in the totals, in square feet, and can be put right', async () => {
+  const R = '?from=2026-12-18&to=2026-12-18', row = { ...L18, grade: 'G1', kind: 'MAT', n: 12, load: '9:10' }, n0 = (await get('/admin')).pressed;
+  const r = await post('/press', { date: '2026-12-18', shift: '7 Delight - NIGHT', team: 'Team 1', lines: [row, { ...row, kind: 'REFACE', n: 5 }], raw: { 'FACE VENEER': '30' }, employees: 6 }, 'production');
+  const p = await get(`/press${R}`, 'production'); assert.deepEqual(p.rows.map((x) => [x.shift, x.n, x.reface, x.src]), [['7 Delight - NIGHT', 12, 0, 'app'], ['7 Delight - NIGHT', 0, 5, 'app']]); assert.equal(p.reports[0].employees, 6);
+  assert.notDeepEqual((await get('/admin')).pressed, n0); assert.deepEqual((await get('/admin')).pressed, { date: '2026-12-18', n: 12 });
+  await post('/press', { id: r.id, date: '2026-12-18', shift: '7 Delight - NIGHT', team: 'Team 1', lines: [row] }, 'production'); assert.equal((await get(`/press${R}`)).rows.length, 1);
+  for (const bad of [{ shift: 'X' }, { lines: [] }, { date: '2026-12-19' }, { lines: [{ ...row, kind: 'X' }] }]) await refused(400, '/press', { date: '2026-12-18', shift: '7 Delight - NIGHT', team: 'Team 1', lines: [row], ...bad }, 'production');
+  await post('/press/delete', { id: r.id }, 'production'); assert.equal((await get(`/press${R}`)).rows.length, 0);
+  const s = await post('/reports', { type: 'multi', date: '2026-12-18', lines: [{ th: '18 MM', item: 'Pine', size: '8×4', n: 3 }] }, 'production'); assert.equal((await get(`/reports${R}`, 'production'))[0].lines[0].n, 3); await post('/reports/delete', { id: s.id }, 'production');
+});
+
+test('expense categories: add, use, remove, and old expenses stay', async () => {
+  await refused(403, '/cats', { type: 'raw', name: 'Glue' }, 'production'); await post('/cats', { type: 'raw', name: 'Glue' }); await refused(400, '/cats', { type: 'raw', name: 'glue' });
+  const e = await post('/expenses', { type: 'raw', cat: 'Glue', amount: 70 }, 'production'); await post('/cats', { type: 'raw', name: 'Glue', remove: true }); await refused(400, '/expenses', { type: 'raw', cat: 'Glue', amount: 1 }, 'production');
+  assert.ok((await get('/expenses?from=2026-12-18&to=2026-12-18')).some((x) => x.cat === 'Glue')); await post('/expenses/delete', { id: e.id });
+  await post('/cats', { name: 'Office' }); const t = (await get('/me')).types.find((x) => x.name === 'Office'); const o = await post('/expenses', { type: t.key, cat: 'Other', amount: 11 });
+  assert.equal((await get('/money?from=2026-12-18&to=2026-12-18')).one.other, 11); await refused(400, '/cats', { name: t.key, remove: true }); await refused(400, '/cats', { name: 'raw', remove: true }); await post('/expenses/delete', { id: o.id }); await post('/cats', { name: t.key, remove: true });
+});
+
+test('books: every entry balances, and a party in the ledger owes the same as on its page', async () => {
+  await tick(); await post('/parties/balance', { party: PB, amount: 5000 }, 'finance'); await tick();
+  const dc = (await get('/bill/new', 'finance')).dc, b = await post('/sales', { party: PB, date: '2026-12-18', dc, vehicle: 'KA1', lines: [{ ...L18, n: 2, amt: 1000 }] }, 'finance'), p = await post('/payments', { party: PB, amount: 600, mode: 'Cash' }, 'finance'), j = await post('/journal', { dr: PB, cr: 'Cash', amount: 100, text: 'Freight paid for them' }, 'finance');
+  const g = await get('/ledger?from=2026-04-01&to=2026-12-18', 'finance');
+  for (const e of g.entries) assert.ok(Math.abs(e.lines.reduce((t, l) => t + l.dr - l.cr, 0)) < 0.01, e.text); assert.ok(Math.abs(g.debit - g.credit) < 0.01);
+  const owes = (await get('/parties', 'finance')).find((x) => x.party === PB).owes; assert.equal(owes, 5000 + 1180 - 600 + 100); assert.ok(Math.abs(g.accounts.find((x) => x.ac === PB).close - owes) < 0.01);
+  await refused(400, '/journal', { dr: 'Cash', cr: 'Cash', amount: 1, text: 'x' }, 'finance');
+  await post('/journal/delete', { id: j.id }, 'finance'); await post('/payments/delete', { id: p.id }, 'finance'); await post('/sales/delete', { id: b.id }, 'finance');
+});
+
+test('entering: Production and Finance must give a name and a location, and Admin sees who came', async () => {
+  for (const role of ['production', 'finance']) { assert.equal((await enter(role, { loc: null })).status, 400); assert.equal((await enter(role, { loc: { lat: 200, lon: 0 } })).status, 400); assert.equal((await enter(role, { name: '' })).status, 400); }
+  assert.equal((await enter('admin', { loc: null })).status, 200, 'Admin may enter without a location');
+  await post('/site', { loc: { lat: 12.95, lon: 77.22 } }); const r = await enter('production', { name: 'Visitor V', device: 'Phone V', loc: { lat: 12.96, lon: 77.22, acc: 9 } }); jar.v = r.cookie;
+  const l = await get('/logins'), d = l.devices.find((x) => x.name === 'Visitor V'); assert.equal(l.logins[0].name, 'Visitor V'); assert.ok(Math.abs(d.dist - 1112) < 5); assert.ok(!JSON.stringify(l).includes('12.96'), 'no exact place while Admin has no PIN');
+  assert.ok((await get('/alerts')).some((x) => /Visitor V entered Production on Phone V, 1.1 km/.test(x.what)));
+  for (const who of ['production', 'finance']) { await refused(403, '/logins', null, who); assert.ok(!JSON.stringify([await get('/alerts', who), await get('/me', who)]).includes('Visitor V')); }
+  await post('/logins/device', { no: d.no, do: 'out' }); await refused(401, '/me', null, 'v'); jar.v = (await enter('production', { name: 'Visitor V', device: 'Phone V', dev: r.data.dev })).cookie; await get('/me', 'v');
+  const now = Date.now; try { Date.now = () => now() + 13 * 36e5; await refused(428, '/me', null, 'v'); await refused(400, '/here', {}, 'v'); await post('/here', { loc: { lat: 12.95, lon: 77.22 } }, 'v'); await get('/me', 'v'); } finally { Date.now = now; }
+  await post('/logins/device', { no: d.no, do: 'block' }); await refused(401, '/me', null, 'v'); assert.equal((await enter('production', { dev: r.data.dev })).status, 401);
+});
+
+test('alerts: what one page does the others hear, without money for Production', async () => {
+  const last = async (who) => (await get('/alerts', who))[0], un = async (who) => (await get('/pulse', who)).unread;
+  await post('/alerts/read', {}, 'finance'); assert.equal(await un('finance'), 0);
+  const o = await order(PA, 7); assert.match((await last('finance')).what, /New order .*Test Party A: 7 sheets/); assert.equal(await un('finance'), 1); assert.match((await last('production')).what, /7 sheets/);
+  const dc = (await get('/bill/new', 'finance')).dc; await post('/sales', { orderKey: o.key, dc, vehicle: 'KA1', lines: [{ ...L18, n: 4, amt: 4321 }] }, 'finance');
+  assert.match((await last('admin')).what, /₹5,099, 3 still to deliver/); const p = (await last('production')).what; assert.match(p, /4 sheets, 3 still to deliver/); assert.ok(!/₹|5,?099/.test(p)); assert.doesNotMatch((await last('finance')).what, /₹5,?099/, 'nobody is told about their own work');
+  await post('/sales/delete', { id: (await get('/orders')).find((x) => x.key === o.key).bills[0].id }, 'finance'); await post('/orders/delete', { key: o.key });
+});
+
+test('phone notifications: only the browser can read them, and only push services are called', async () => {
+  const crypto = require('crypto'), push = require('../server/factory/push'), ua = crypto.createECDH('prime256v1'), auth = crypto.randomBytes(16); ua.generateKeys();
+  const sub = { endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys: { p256dh: ua.getPublicKey().toString('base64url'), auth: auth.toString('base64url') } }, m = push.seal(sub, 'Namaste ₹5');
+  const h = (k, ...x) => crypto.createHmac('sha256', k).update(Buffer.concat(x.map((y) => Buffer.from(y)))).digest(), as = m.subarray(21, 86), prk = h(m.subarray(0, 16), h(h(auth, ua.computeSecret(as)), 'WebPush: info\0', ua.getPublicKey(), as, [1]));
+  const d = crypto.createDecipheriv('aes-128-gcm', h(prk, 'Content-Encoding: aes128gcm\0', [1]).subarray(0, 16), h(prk, 'Content-Encoding: nonce\0', [1]).subarray(0, 12)); d.setAuthTag(m.subarray(-16));
+  assert.equal(Buffer.concat([d.update(m.subarray(86, -16)), d.final()]).toString(), 'Namaste ₹5\x02');
+  assert.ok(push.valid(sub)); for (const endpoint of ['http://fcm.googleapis.com/x', 'https://127.0.0.1/x', 'https://fcm.googleapis.com.evil.com/x', 'https://fcm.googleapis.com:8080/x', 'x']) assert.ok(!push.valid({ ...sub, endpoint }), endpoint);
+  await refused(400, '/push', { sub: { ...sub, endpoint: 'https://example.com/x' } }, 'finance');
 });
 
 test('login: away from this computer the open days, the link and the PIN decide', async () => {
@@ -254,8 +340,8 @@ test('government ID: only the last four digits, until Admin has a PIN and asks',
 
 test('PIN: old and forged cookies stop working, five wrong tries lock', async (t) => {
   await refused(401, '/me', null, 'oldAdmin');
-  const [name, v] = jar.admin.split('='), [role, st, exp, sig] = v.split('.');
-  for (const x of [`${role}.${st}.${exp}.${'0'.repeat(64)}`, `${role}.${st}.${Number(exp) + 1}.${sig}`, `admin.${jar.production.split('=')[1].split('.').slice(1).join('.')}`, `admin.open.${exp}.${sig}`]) await refused(401, '/me', null, `${name}=${x}`);
+  const [name, v] = jar.admin.split('='), [role, dev, st, exp, sig] = v.split('.');
+  for (const x of [`${role}.${dev}.${st}.${exp}.${'0'.repeat(64)}`, `${role}.${dev}.${st}.${Number(exp) + 1}.${sig}`, `admin.${jar.production.split('=')[1].split('.').slice(1).join('.')}`, `admin.${dev}.open.${exp}.${sig}`, `${role}.${st}.${exp}.${sig}`]) await refused(401, '/me', null, `${name}=${x}`);
 
   await post('/pins', { role: 'finance', pin: '135790' }); await refused(401, '/me', null, 'finance');
   const wrong = await enter('finance', { pin: '000090' }); assert.equal(wrong.status, 401); assert.equal(wrong.cookie, '');
@@ -276,7 +362,7 @@ test('analytics: every category adds up to the same total, and money agrees with
   const { analytics, area } = require('../server/factory/stats'), L = (item, th, n, amt) => ({ item, th, size: '8×4', grade: 'G1', face: '', brand: '', n, ...(amt ? { amt } : {}) });
   const s = { pressed: [{ date: '2026-11-02', team: 'T', shift: '10 Delight - Day', item: 'PLY', th: '18 MM', size: '8×4', grade: 'G1', n: 40, reface: 5 }], inward: [{ date: '2026-11-01', item: 'PLY', th: '18 MM', size: '8×4', n: 90 }], orders: [],
     sales: [{ key: 'D1/2026', dc: '1', inv: '7', date: '2026-11-05', party: PA, lines: [L('PLY', '18 MM', 10, 32000), L('BB', '19 MM', 5, 8000)], total: 47200, gst: 7200 }, { key: 'D3/2026', dc: '3', inv: '', date: '2026-12-05', party: PB, lines: [L('PLY', '18 MM', 20)], total: 0, gst: 0 }] };
-  const a = { orders: [], adds: [], status: {}, counts: {}, workers: [], att: {}, amounts: {}, payments: [], expenses: [], machines: [], balances: {} };
+  const a = { sales: [], press: [], journal: [], orders: [], adds: [], status: {}, counts: {}, workers: [], att: {}, amounts: {}, payments: [], expenses: [], machines: [], balances: {} };
   const x = analytics(s, a, '2026-11-01', '2026-12-18', '2026-12-18'), S = x.sales;
   assert.deepEqual([S.n, S.taxable, S.gst, S.billed, S.priced, S.bills], [35, 40000, 7200, 47200, 1, 2]);
   for (const [k, l] of Object.entries(S.by)) { assert.equal(C.sum(l, (y) => y.n), 35, k); assert.equal(C.sum(l, (y) => y.v), 40000, k); }

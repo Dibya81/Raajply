@@ -1,6 +1,7 @@
 'use strict';
 /** Reads the factory's Google Sheet. View only: this file never sends anything to the sheet. */
 const zlib = require('zlib');
+const { shiftName } = require('./calc');
 
 /** Files inside an .xlsx (a zip), as { name: () => text }. */
 function unzip(buf) {
@@ -90,12 +91,15 @@ function parse(buf) {
   // The lists, most used first, so the usual answer is the first button
   const used = {}; const use = (k, v, n) => { if (v) { (used[k] ||= {})[v] = (used[k][v] || 0) + n; } };
   for (const l of [...pressed, ...inward, ...sales.flatMap((b) => b.lines), ...Object.values(orders).flatMap((o) => o.lines)]) for (const k of ['item', 'th', 'size', 'grade', 'face', 'brand']) use(k, l[k], l.n);
-  for (const b of sales) use('party', b.party, 1);
+  for (const b of sales) { use('party', b.party, 1); use('vehicle', b.vehicle, 1); }
   const col = (c) => rows('Abstract', 4).map((r) => txt(r[c])).filter(Boolean);
   const list = (k, extra) => [...new Set([...extra, ...Object.keys(used[k] || {})])].sort((a, b) => (used[k]?.[b] || 0) - (used[k]?.[a] || 0));
+  // The table of what goes into each grade, printed on the 15 Delight format. Empty rows between the grades are kept.
+  const f = T[Object.keys(T).find((n) => /^15 Delight/i.test(n))] || {}, top = Number(Object.keys(f).find((n) => /^PRODUCT DESC/i.test(f[n].S || ''))), guide = []; let gap = 0;
+  if (top) for (let n = top + 1; n < top + 40 && gap < 3; n++) { const r = f[n] || {}; if (r.O && r.S) { while (gap--> 0) guide.push(null); gap = 0; guide.push([r.O, r.Q || '', r.S]); } else gap++; }
   return {
-    pressed, inward, orders: Object.values(orders), sales,
-    lists: { item: list('item', col('C')), th: list('th', col('B')), size: list('size', ['8×4', '7×4', '6×4', '8×3', '7×3', '6×3']), grade: list('grade', col('F')), face: list('face', col('G')), brand: list('brand', col('H')), party: list('party', col('A')), team: [...new Set(['Company', ...col('K')])] },
+    pressed, inward, orders: Object.values(orders), sales, guide,
+    lists: { item: list('item', col('C')), th: list('th', col('B')), size: list('size', ['8×4', '7×4', '6×4', '8×3', '7×3', '6×3']), grade: list('grade', col('F')), face: list('face', col('G')), brand: list('brand', col('H')), party: list('party', col('A')), team: [...new Set(['Company', ...col('K')])], vehicle: list('vehicle', col('I')), shift: [...new Set([...['15', '10', '7'].flatMap((x) => [`${x} Delight - DAY`, `${x} Delight - NIGHT`]), ...col('L').map(shiftName)])] },
   };
 }
 async function download(id) {

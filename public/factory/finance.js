@@ -1,4 +1,4 @@
-import { $, $$, html, raw, ic, fmt, rs, short, api, toast, busy, panel, ask, field, chips, bars, steps, addDays, dmy, mm, plural } from './ui.js';
+import { $, $$, html, ic, fmt, rs, short, api, toast, busy, panel, ask, field, chips, bars, hbars, steps, addDays, dmy, mm, plural } from './ui.js';
 import { me, render, action, go } from './app.js';
 import { expenseRow, wireDelete } from './production.js';
 
@@ -16,7 +16,8 @@ function other(r) {
   if (per.k === 'month') { const f = shift(r[0], -1), end = addDays(r[0], -1), t = addDays(f, gap(r) - 1); return [f, t > end ? end : t]; }
   if (per.k === 'year') { const y = (d) => `${d.slice(0, 4) - 1}${d.slice(4) === '-02-29' ? '-02-28' : d.slice(4)}`; return r.map(y); } const n = per.k === 'week' ? 7 : gap(r); return [addDays(r[0], -n), addDays(r[1], -n)];
 }
-const say = (r) => (r[0] === r[1] ? dmy(r[0]) : `${dmy(r[0])} to ${dmy(r[1])}`);
+const days2 = (r) => (r[0] === r[1] ? dmy(r[0]) : `${dmy(r[0])} to ${dmy(r[1])}`);
+const say = days2;
 const picker = (a, b, x, y) => html`<div class="duo" style="max-width:420px">${field('From', a, `type="date" max="${me.today}"`, x)}${field('To', b, `type="date" max="${me.today}"`, y)}</div>`;
 const periods = (r) => html`${chips('per', PER, per.k)}${per.k === 'pick' ? picker('from', 'to', ...r) : ''}`;
 function wire(el) { $$('[name=per]', el).forEach((i) => { i.onchange = () => { if (i.value === 'pick') [per.from, per.to] = range(); per.k = i.value; render(); }; }); for (const k of ['from', 'to', 'from2', 'to2']) { const i = $(`[name=${k}]`, el); if (i) i.onchange = () => { if (!i.value) return; per[k] = i.value; const [a, b] = k.endsWith('2') ? ['from2', 'to2'] : ['from', 'to']; if (per[a] && per[b] && per[a] > per[b]) per[k === a ? b : a] = i.value; render(); }; } }
@@ -28,7 +29,10 @@ function group(m) {
   const by = Object.fromEntries(out.map((x) => [x.date, x])); for (const [d, x] of Object.entries(m.days)) { const t = by[long ? mStart(d) : d]; if (t) { t.in += x.in; t.out += x.out; t.billed += x.billed; } } return { long, out };
 }
 export async function compare(el, ok) {
-  const r = range(), o = other(r), x = await api(`/money?from=${r[0]}&to=${r[1]}&from2=${o[0]}&to2=${o[1]}`); if (!ok()) return; clear(); const a = x.one, b = x.two, g = group(a), n = g.out.length;
+  const r = range(), o = other(r), x = await api(`/money?from=${r[0]}&to=${r[1]}&from2=${o[0]}&to2=${o[1]}`); if (!ok()) return; clear(); const a = x.one, b = x.two, g = group(a), n = g.out.length, h = group(b).out;
+  const say = (z) => (r[0].slice(0, 4) === o[0].slice(0, 4) && r[1].slice(0, 4) === o[1].slice(0, 4) ? days2(z) : z.map((d) => dmy(d, { day: 'numeric', month: 'short', year: 'numeric' })).join(' to '));
+  const pair = Array.from({ length: Math.max(n, h.length) }, (_, i) => { const p = g.out[i], q = h[i], nm = (d) => (d ? (g.long ? dmy(d.date, { month: 'long', year: 'numeric' }) : dmy(d.date)) : ''); return { one: p?.billed || 0, two: q?.billed || 0, label: [nm(p), nm(q)].filter(Boolean).join(' and '), tick: p ? (g.long ? dmy(p.date, { month: 'short' }) : +p.date.slice(8)) : '' }; });
+  const cats = [...new Set([...a.cats, ...b.cats].map((c) => c.cat))].map((k) => { const of = (m) => m.cats.filter((c) => c.cat === k).reduce((t, c) => t + c.n, 0); return { k, n: of(a), n2: of(b) }; }).slice(0, 12);
   const row = (l, k, f = rs, c = '') => { const d = a[k] - b[k]; return html`<tr class="${c}"><td>${l}</td><td>${f(a[k])}</td><td>${f(b[k])}</td><td>${d ? `${d > 0 ? '+' : '−'}${f(Math.abs(d))}` : 'same'}</td></tr>`; };
   el.innerHTML = String(html`${periods(r)}
     <div class="wood" style="--img:url(/factory/img/slab-acc.jpg);margin-top:20px"><span>Left after spending, ${say(r)}</span><div class="hero num">${short(a.left)}</div></div>
@@ -36,7 +40,11 @@ export async function compare(el, ok) {
     ${a.noAmount ? html`<div class="note">${ic('alert')}<div><b>${plural(a.noAmount, 'bill')} of ${a.bills} ${a.noAmount === 1 ? 'has' : 'have'} no amount</b><small>The sheet has the sheets sold but not the rupees, so billed money is lower than the real figure.</small></div><a class="btn sm" href="#/finance/in">Add</a></div>` : ''}
     <section><header><h2>${g.long ? 'By month' : 'By day'}</h2></header>${bars(g.out, [{ key: 'in', label: 'Received', cls: '' }, { key: 'out', label: 'Spent', cls: 'lt' }], { value: rs, label: (d) => (g.long ? dmy(d.date, { month: 'long' }) : dmy(d.date)), tick: (d, i) => (g.long ? dmy(d.date, { month: 'short' }) : n <= 10 || i % Math.ceil(n / 8) === 0 ? +d.date.slice(8) : '') })}</section>
     <section><header><h2>Compare</h2></header>${chips('vs', [['before', { day: 'Yesterday', week: 'Last week', month: 'Last month', year: 'Last year', pick: 'Days before' }[per.k]], ['pick', 'Choose dates']], per.vs)}${per.vs === 'pick' ? picker('from2', 'to2', ...o) : ''}
-      <div style="overflow-x:auto;margin-top:14px"><table><thead><tr><th></th><th>${say(r)}</th><th>${say(o)}</th><th>Change</th></tr></thead><tbody>${row('Received', 'in')}${row('Raw material', 'raw')}${row('Store and machines', 'store')}${row('Wages', 'wages')}${row('Total spent', 'out', rs, 'sum')}${row('Left', 'left', rs, 'sum')}${row('Billed', 'billed')}${row('Sheets sold', 'sheets', fmt)}</tbody></table></div></section>`);
+      <div style="overflow-x:auto;margin-top:14px"><table><thead><tr><th></th><th>${say(r)}</th><th>${say(o)}</th><th>Change</th></tr></thead><tbody>${row('Received', 'in')}${row('Raw material', 'raw')}${row('Store and machines', 'store')}${a.other || b.other ? row('Other', 'other') : ''}${row('Wages', 'wages')}${row('Total spent', 'out', rs, 'sum')}${row('Left', 'left', rs, 'sum')}${row('Billed', 'billed')}${row('Sheets sold', 'sheets', fmt)}</tbody></table></div></section>
+    <div class="cols even"><section><header><h2>Side by side</h2></header>${hbars([['Billed', 'billed'], ['Received', 'in'], ['Spent', 'out'], ['Left', 'left']].map(([k, y]) => ({ k, n: a[y], n2: b[y] })), { value: rs, two: [say(r), say(o)] })}</section>
+    <section><header><h2>Where the money went</h2></header>${a.out || b.out ? hbars([['Raw material', 'raw'], ['Store and machines', 'store'], ['Wages', 'wages'], ['Other', 'other']].filter(([, y]) => a[y] || b[y]).map(([k, y]) => ({ k, n: a[y], n2: b[y] })), { value: rs, two: [say(r), say(o)] }) : html`<p class="t2">No spending is written for either period.</p>`}</section></div>
+    <section><header><div><h2>Billed, day against day</h2><small class="t2">The first day of one next to the first day of the other</small></div></header>${bars(pair, [{ key: 'one', label: say(r), cls: '' }, { key: 'two', label: say(o), cls: 'lt' }], { value: rs, label: (d) => d.label, tick: (d, i) => (pair.length < 13 || i % Math.ceil(pair.length / 8) === 0 ? d.tick : '') })}</section>
+    ${cats.length ? html`<section><header><h2>By category</h2></header>${hbars(cats, { value: rs, two: [say(r), say(o)] })}</section>` : ''}`);
   wire(el); $$('[name=vs]', el).forEach((i) => { i.onchange = () => { if (i.value === 'pick') [per.from2, per.to2] = o; per.vs = i.value; render(); }; });
 }
 
@@ -67,9 +75,9 @@ function pay(party) {
 
 /* ---------- Money out ---------- */
 export async function out(el, ok) {
-  const r = range(), [m, l] = await Promise.all([api(`/money?from=${r[0]}&to=${r[1]}`), api(`/expenses?from=${r[0]}&to=${r[1]}`)]); if (!ok()) return; clear(); const a = m.one, T = { raw: 'Raw material', store: 'Store' };
-  el.innerHTML = String(html`${periods(r)}<div class="stats"><div class="stat"><strong>${short(a.out)}</strong><span>spent in total</span></div><div class="stat"><strong>${short(a.raw)}</strong><span>raw material</span></div><div class="stat"><strong>${short(a.store)}</strong><span>store and machines</span></div><div class="stat"><strong>${short(a.wages)}</strong><span>wages, from attendance</span></div></div>
-    ${a.cats.length ? html`<section><header><h2>Where it went</h2></header><table><tbody>${a.cats.map((c) => html`<tr><td>${c.cat} <small class="t2">${T[c.type]}</small></td><td>${rs(c.n)}</td></tr>`)}</tbody></table></section>` : ''}
+  const r = range(), [m, l] = await Promise.all([api(`/money?from=${r[0]}&to=${r[1]}`), api(`/expenses?from=${r[0]}&to=${r[1]}`)]); if (!ok()) return; clear(); const a = m.one, T = Object.fromEntries(me.types.map((x) => [x.key, x.name]));
+  el.innerHTML = String(html`${periods(r)}<div class="stats"><div class="stat"><strong>${short(a.out)}</strong><span>spent in total</span></div><div class="stat"><strong>${short(a.raw)}</strong><span>raw material</span></div><div class="stat"><strong>${short(a.store)}</strong><span>store and machines</span></div>${a.other ? html`<div class="stat"><strong>${short(a.other)}</strong><span>other</span></div>` : ''}<div class="stat"><strong>${short(a.wages)}</strong><span>wages, from attendance</span></div></div>
+    ${a.cats.length ? html`<section><header><h2>Where it went</h2></header>${hbars(a.cats.map((c) => ({ k: html`${c.cat} <small>${T[c.type] || ''}</small>`, n: c.n })), { value: rs })}</section>` : ''}
     <section><header><h2>Every expense</h2></header>${l.length ? html`<div class="list">${l.map((e) => expenseRow(e, me.role === 'admin'))}</div>` : html`<div class="empty"><b>No expenses in these days</b>Production writes them on the Expenses page and they appear here.</div>`}</section>`); wire(el); wireDelete(el);
 }
 
@@ -87,3 +95,6 @@ export async function parties(el, ok) {
 }
 export { go, per, range, periods, wire, say };
 export { analytics } from './analytics.js';
+export { orders } from './orders.js';
+export { sales } from './sales.js';
+export { books } from './books.js';
