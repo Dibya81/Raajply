@@ -3,7 +3,7 @@
 Three pages: **Production** (orders, workers, godown, expenses), **Finance** (compare, money in, money out, who owes us) and **Admin** (everything, machines, PINs).
 The earlier, bigger version is at `/classic`.
 
-- The factory's Google Sheet is read every 5 minutes while someone uses the app. Nothing is ever written to it.
+- The factory's Google Sheet is read every minute while someone uses the app. Nothing is ever written to it.
 - What people type is saved in `data/factory/` on a computer, and in Firestore (`factory`, `factoryFiles`) on Firebase.
 - Each entry belongs in one place: the sheet or the app, never both.
 - There is no sample data.

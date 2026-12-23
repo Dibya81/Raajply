@@ -80,10 +80,12 @@ async function readFile(n) {
 /** The last good copy of the Google Sheet, so the app still works when the sheet cannot be reached. */
 async function readSheet() {
   if (!cloud) return readJson('sheet.json');
-  return db().runTransaction(async (tx) => { const h = (await tx.get(db().doc('factory/sheet'))).data(); return h ? (await fromCloud(tx, { sheetcopy: h.n })).sheetcopy : null; }, { readOnly: true });
+  return db().runTransaction(async (tx) => { const h = (await tx.get(db().doc('factory/sheet'))).data(); return h ? { ...(await fromCloud(tx, { sheetcopy: h.n })).sheetcopy, at: h.at } : null; }, { readOnly: true });
 }
-async function writeSheet(x) {
+/** same: nothing changed in the sheet, so only the time it was read is kept. */
+async function writeSheet(x, same) {
   if (!cloud) return put('sheet.json', JSON.stringify(x));
+  if (same) return void (await db().doc('factory/sheet').update({ at: x.at }));
   const l = pieces('sheetcopy', JSON.stringify(x)), w = db().batch(); for (const [ref, y] of l) w.set(ref, y); w.set(db().doc('factory/sheet'), { n: l.length, at: x.at }); await w.commit();
 }
 module.exports = { cloud, read, change, readFile, readSheet, writeSheet };

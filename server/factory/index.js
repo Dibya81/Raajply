@@ -10,7 +10,7 @@
 const crypto = require('crypto'), fs = require('fs');
 const sheetLib = require('./sheet'), C = require('./calc'), { analytics } = require('./stats'), store = require('./store');
 const { HttpError, today } = require('../util');
-const Err = HttpError, SYNC_MS = 5 * 60e3;
+const Err = HttpError, SYNC_MS = 60e3; // look at the sheet once a minute while someone uses the app
 
 let a = null; // everything typed in the app: a private copy while something changes, see store.js
 let files = []; // photos to save with this change
@@ -24,7 +24,7 @@ async function loadSheet() { if (!s || (store.cloud && Date.now() - s.at > SYNC_
 function sync() {
   return (syncing ||= (async () => {
     await null; // so `syncing` is set before anything can fail
-    try { const x = sheetLib.parse(process.env.FACTORY_SHEET_FILE ? fs.readFileSync(process.env.FACTORY_SHEET_FILE) : await sheetLib.download(process.env.FACTORY_SHEET_ID)); s = { ...x, at: Date.now() }; await store.writeSheet(s); syncError = ''; }
+    try { const x = sheetLib.parse(process.env.FACTORY_SHEET_FILE ? fs.readFileSync(process.env.FACTORY_SHEET_FILE) : await sheetLib.download(process.env.FACTORY_SHEET_ID)); const now = Date.now(), print = crypto.createHash('sha1').update(JSON.stringify(x)).digest('hex'), same = s && s.print === print; s = { ...x, print, at: now, changed: same ? s.changed : now }; await store.writeSheet(s, same); syncError = ''; }
     catch (e) { syncError = e.name === 'TimeoutError' || e instanceof TypeError ? 'No internet. Showing the last copy of the sheet.' : e.message; console.error('[sheet]', e.message); }
     finally { syncing = null; }
   })());
@@ -58,7 +58,7 @@ const worker = ({ idNo, ...w }) => ({ ...w, idLast: idNo ? idNo.slice(-4) : '' }
 const P = ['production', 'admin'], F = ['finance', 'admin'], A = ['admin'], ALL = ['production', 'finance', 'admin'], R = {};
 const get = (p, who, fn) => { R[`GET ${p}`] = { who, fn }; }, post = (p, who, fn) => { R[`POST ${p}`] = { who, fn }; };
 
-get('/me', ALL, (q, role) => ({ role, today: today(), lists: lists(), machines: a.machines.filter((m) => !m.gone), cats: CATS, ids: IDS, sheet: { at: s.at, stale: Date.now() - s.at > SYNC_MS, error: syncError } }));
+get('/me', ALL, (q, role) => ({ role, today: today(), lists: lists(), machines: a.machines.filter((m) => !m.gone), cats: CATS, ids: IDS, sheet: { at: s.at, changed: s.changed || s.at, stale: Date.now() - s.at > SYNC_MS, error: syncError } }));
 
 // Orders
 get('/orders', P, () => C.orders(s, a));
@@ -223,7 +223,7 @@ async function handle(req, res, pathname, query) {
     if (p === '/login' && isPost) { const r = a.pins[b.role] ? await change(() => login(req, b)) : login(req, b); if (r.wrong) throw new Err(401, r.wrong); return send(200, {}, { 'Set-Cookie': `${COOKIE}=${r.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure}` }); }
     if (p === '/logout' && isPost) return send(200, {}, { 'Set-Cookie': `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}` });
     const role = whoami(req); if (!role) throw new Err(401, 'Please sign in');
-    if (p === '/sync' && isPost) { if (Date.now() - s.at > (b.now ? 10e3 : SYNC_MS)) await sync(); return send(200, { at: s.at, error: syncError }); }
+    if (p === '/sync' && isPost) { if (Date.now() - s.at > (b.now ? 10e3 : SYNC_MS)) await sync(); return send(200, { at: s.at, changed: s.changed || s.at, error: syncError }); }
     if (p.startsWith('/file/')) {
       const f = p.slice(6); if (!/^[wb]-[a-f0-9]{18}\.jpg$/.test(f)) throw new Err(404, 'Not found'); if (f[0] === 'w' && role === 'finance') throw new Err(403, 'Not allowed');
       const buf = await store.readFile(f); if (!buf) throw new Err(404, 'Not found');

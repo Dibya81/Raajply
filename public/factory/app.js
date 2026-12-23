@@ -15,7 +15,8 @@ const root = $('#root'); let run = 0;
 
 export const refreshMe = async () => { me = await api('/me'); return me; };
 export const go = (h) => { if (location.hash === h) render(); else location.hash = h; };
-const ago = () => { const m = Math.round((Date.now() - me.sheet.at) / 60e3); return !me.sheet.at ? 'Google Sheet not read yet' : m < 1 ? 'Sheet read just now' : m < 60 ? `Sheet read ${m} min ago` : `Sheet read ${dmy(new Date(me.sheet.at).toISOString().slice(0, 10))}`; };
+/** When something last changed in the Google Sheet. */
+const ago = () => { if (!me.sheet.at) return 'Google Sheet not read yet'; if (me.sheet.error) return 'Sheet not reachable'; const m = Math.round((Date.now() - me.sheet.changed) / 60e3), d = new Date(me.sheet.changed); return m < 1 ? 'Sheet updated just now' : m < 60 ? `Sheet updated ${m} min ago` : `Sheet updated ${d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`; };
 const route = () => { const [p, t] = location.hash.replace(/^#\/?/, '').split('/'); const page = mine().includes(p) ? p : mine()[0], tab = Object.hasOwn(PAGES[page].tabs, t || '') ? t : Object.keys(PAGES[page].tabs)[0]; return [page, tab]; };
 
 function frame(page, tab) {
@@ -43,8 +44,8 @@ export async function render() {
   try { await PAGES[page].view[tab]($('#view'), () => n === run); } catch (e) { if (n !== run) return; console.error(e); $('#view').innerHTML = String(html`<div class="empty"><b>${e.message}</b><button class="btn" id="again">Try again</button></div>`); $('#again').onclick = render; }
 }
 async function readSheet(now) {
-  const r = await api('/sync', { now }); await refreshMe(); $$('[data-ago]').forEach((x) => { x.textContent = ago(); });
-  if (now) toast(r.error || 'The sheet is up to date'); if (!document.querySelector('dialog[open]') && !/INPUT|SELECT/.test(document.activeElement?.tagName)) render();
+  const was = me.sheet.changed, r = await api('/sync', { now }); await refreshMe(); $$('[data-ago]').forEach((x) => { x.textContent = ago(); });
+  if (now) toast(r.error || 'The sheet is up to date'); if ((now || me.sheet.changed !== was) && !document.querySelector('dialog[open]') && !/INPUT|SELECT/.test(document.activeElement?.tagName)) render();
 }
 async function leave() { try { await api('/logout', {}); } catch { /* the page is left anyway */ } me = null; root.dataset.at = ''; history.replaceState(null, '', location.pathname); signIn(); }
 
@@ -74,7 +75,7 @@ async function start() {
 const k = new URLSearchParams(location.search).get('k'); if (k) { localStorage.setItem('raajply-link', k); history.replaceState(null, '', location.pathname + location.hash); }
 addEventListener('hashchange', () => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); render(); });
 addEventListener('signedout', () => { if (!me) return; me = null; root.dataset.at = ''; document.querySelectorAll('dialog[open]').forEach((d) => d.close()); signIn(); });
-setInterval(() => { if (me && !document.hidden) readSheet().catch(() => {}); }, 5 * 60e3);
-document.addEventListener('visibilitychange', () => { if (me && !document.hidden && Date.now() - me.sheet.at > 5 * 60e3) readSheet().catch(() => {}); });
+setInterval(() => { if (me && !document.hidden) readSheet().catch(() => {}); }, 60e3);
+document.addEventListener('visibilitychange', () => { if (me && !document.hidden && Date.now() - me.sheet.at > 60e3) readSheet().catch(() => {}); });
 start();
 export { fmt, rs };

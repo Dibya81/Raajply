@@ -100,6 +100,10 @@ function main() {
     for (const s of [A, B]) assert.match((await call(s, 'POST', '/login', { role: 'finance', pin: '135790' })).data.error, /Too many/);
   });
 
+  test('an unchanged sheet keeps its data and only moves the time it was read', async () => {
+    const st = instance(), old = await st.readSheet(), at = Date.now() + 5; await st.writeSheet({ ...old, at }, true); const x = await instance().readSheet();
+    assert.equal(x.at, at); assert.deepEqual({ ...x, at: 0 }, { ...old, at: 0 });
+  });
   test('everything is still there on a brand new server', async () => {
     const N = await serve();
     assert.equal(good(await call(N, 'GET', '/orders', null, admin)).length, 10);
