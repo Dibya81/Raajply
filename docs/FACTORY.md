@@ -12,12 +12,12 @@ The earlier, bigger version is at `/classic`.
 - `public/factory/slips.js` holds the paper formats of the sheet. Printing uses the browser.
 - Production and Finance must give a name and a location to enter, and again every 12 hours; the server refuses without it. Browsers do not give a phone's IMEI or serial number, and a location can be faked by someone determined, so PINs are still what keeps strangers out.
 - Phone notifications use the Web Push standard (`push.js`), with keys made by the server itself.
-- `factorysheet` reads the sheet every 5 minutes on Firebase, so new rows are announced even when nobody has the app open.
+- The app is the book since 25 December 2026. The Google Sheet is no longer read; only its lists (items, sizes, parties and so on) stay. To read it again, set `FACTORY_SHEET_ID`; it is then read while someone has the app open.
 
 ## Data
 
-- The factory's Google Sheet is read every minute while someone uses the app. Nothing is ever written to it.
-- What people type is saved in `data/factory/` on a computer, and in Firestore (`factory`, `factoryFiles`) on Firebase.
+- When a Google Sheet is set, it is read every minute while someone uses the app. Nothing is ever written to it.
+- What people type is saved in `data/factory/` on a computer, and in Firestore (the `FACTORY_BOOK` collection, and `factoryFiles` for photos) on Firebase.
 - Each entry belongs in one place: the sheet or the app, never both.
 - There is no sample data.
 
@@ -29,11 +29,19 @@ Deploy with `scripts/deploy-live.sh <firebase account email>`.
 | Name | What it does |
 |---|---|
 | `FACTORY_SHEET_ID` | The Google Sheet to read (the long code in its address) |
-| `FACTORY_OPEN_UNTIL` | `YYYY-MM-DD`. Until the end of that day people choose a role and enter without a PIN. Afterwards every role needs a PIN |
-| `FACTORY_LINK_KEY` | With it, only a device that opened `/app?k=<key>` may enter without a PIN |
-| `FACTORY_SETUP_KEY` | During the open days, only a device that opened `/app?k=<key>` may set PINs |
+| `FACTORY_OPEN_UNTIL` | Not used with `FACTORY_WEB_KEY`. `YYYY-MM-DD`. Until the end of that day people choose a role and enter without a PIN. Afterwards every role needs a PIN |
+| `FACTORY_LINK_KEY` | Not used with `FACTORY_WEB_KEY`. With it, only a device that opened `/app?k=<key>` may enter without a PIN |
+| `FACTORY_SETUP_KEY` | Only a device that opened `/app?k=<key>` may choose Admin's email, until Admin has entered once |
+| `FACTORY_WEB_KEY` | The web API key of the Firebase project. Switches on the logins below |
+| `FACTORY_URL` | The page the password email leads back to |
+| `FACTORY_BOOK` | The Firestore collection the app writes in. Another name starts an empty book and keeps the old one |
 
-Firestore also keeps a copy of everything from before the first change of each day, in `factoryBackups`.
+Firestore also keeps a copy of everything from before the first change of each day, in the collection with `Backups` after its name.
 
-Set the PINs in Admin, Settings, before `FACTORY_OPEN_UNTIL` ends.
-If nobody set one in time, move the date forward, deploy, set the PINs, and move it back.
+### Logins
+
+1. Open the private link `/app?k=<key>` and write Admin's email. Firebase sends a link to choose a password. This works until Admin has entered for the first time.
+2. Admin enters, then sets the passwords of Production and Finance in Settings.
+3. Forgot password on the Admin login, or Settings, sends a reset link to the same email. A new password signs every Admin phone out within a minute.
+
+Admin's password is kept by Firebase Authentication, the other two as salted hashes in the database. Emails: one a minute, 20 a day.

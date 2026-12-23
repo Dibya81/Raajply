@@ -19,7 +19,7 @@ export const refreshMe = async () => { me = await api('/me'); return me; };
 const dest = (x) => { const p = mine().find((q) => q !== 'admin' && Object.hasOwn(PAGES[q].tabs, x)) || mine().find((q) => Object.hasOwn(PAGES[q].tabs, x)); return p ? `#/${p}/${x}` : ''; };
 export const go = (h) => { if (location.hash === h) render(); else location.hash = h; };
 /** When something last changed in the Google Sheet. */
-const ago = () => { if (!me.sheet.at) return 'Google Sheet not read yet'; if (me.sheet.error) return 'Sheet not reachable'; const m = Math.round((Date.now() - me.sheet.changed) / 60e3), d = new Date(me.sheet.changed); return m < 1 ? 'Sheet updated just now' : m < 60 ? `Sheet updated ${m} min ago` : `Sheet updated ${d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`; };
+const ago = () => { if (!me.sheet.on) return ''; if (!me.sheet.at) return 'Google Sheet not read yet'; if (me.sheet.error) return 'Sheet not reachable'; const m = Math.round((Date.now() - me.sheet.changed) / 60e3), d = new Date(me.sheet.changed); return m < 1 ? 'Sheet updated just now' : m < 60 ? `Sheet updated ${m} min ago` : `Sheet updated ${d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`; };
 const route = () => { let [p, t] = location.hash.replace(/^#\/?/, '').split('/'); if (p === 'go') { const d = dest(t); history.replaceState(null, '', d || location.pathname); [p, t] = d.replace(/^#\/?/, '').split('/'); } const page = mine().includes(p) ? p : mine()[0], tab = Object.hasOwn(PAGES[page].tabs, t || '') ? t : Object.keys(PAGES[page].tabs)[0]; return [page, tab]; };
 
 function frame(page, tab) {
@@ -28,7 +28,7 @@ function frame(page, tab) {
   root.innerHTML = String(html`<div class="app">
     <aside class="side"><div class="logo"><img src="/factory/img/raajply-emblem.png" alt=""><b>Raajply</b></div>
       <nav aria-label="Pages">${mine().map((p) => html`<h3>${PAGES[p].label}</h3>${Object.entries(PAGES[p].tabs).map(([t, x]) => link(p, t, x))}`)}</nav>
-      <footer><button data-sync title="Read the Google Sheet again">${ic('refresh', 'sm')}<span data-ago>${ago()}</span></button><button data-out>${ic('logout', 'sm')}<span>Change role</span></button></footer></aside>
+      <footer>${me.sheet.on ? html`<button data-sync title="Read the Google Sheet again">${ic('refresh', 'sm')}<span data-ago>${ago()}</span></button>` : ''}<button data-out>${ic('logout', 'sm')}<span>Change role</span></button></footer></aside>
     <main id="main" tabindex="-1">${mine().length > 1 ? html`<div class="seg pages m-only" style="grid-auto-flow:column">${mine().map((p) => html`<button data-page="${p}" aria-pressed="${p === page}">${PAGES[p].label}</button>`)}</div>` : ''}
       <div class="top"><h1>${P.tabs[tab][0]}</h1><span id="action"></span><button class="ib bell" data-bell aria-label="Alerts">${ic('bell')}<i hidden></i></button><button class="ib m-only" data-menu aria-label="Menu">${ic('menu')}</button></div>
       <div id="view"><p class="wait">Loading…</p></div></main>
@@ -37,7 +37,7 @@ function frame(page, tab) {
   $$('[data-sync]').forEach((b) => { b.onclick = () => busy(b, () => readSheet(true)); }); $$('[data-out]').forEach((b) => { b.onclick = leave; }); $$('[data-page]').forEach((b) => { b.onclick = () => go(`#/${b.dataset.page}`); });
   badge(); $('[data-bell]').onclick = alerts;
   if (rest.length) $('[data-more]').onclick = () => { const p = panel(P.label, html`<div class="list">${rest.map(([t, x]) => html`<a class="li" href="#/${page}/${t}">${ic(x[1])}<div><b>${x[0]}</b></div>${ic('chevronRight', 'sm')}</a>`)}</div>`); $$('a', p.el).forEach((x) => { x.addEventListener('click', p.close); }); };
-  $('[data-menu]').onclick = () => { const p = panel('Menu', html`<p class="t2">${me.name ? `${me.name}. ` : ''}${ago()}</p><button class="btn full" id="ph" style="margin-top:18px">${ic('phone', 'sm')}Home screen and alerts</button><div class="two"><button class="btn" id="s">${ic('refresh', 'sm')}Read sheet</button><button class="btn" id="o">${ic('logout', 'sm')}Change role</button></div>`); $('#s', p.el).onclick = (e) => busy(e.currentTarget, async () => { await readSheet(true); p.close(); }); $('#o', p.el).onclick = () => { p.close(); leave(); }; $('#ph', p.el).onclick = () => { p.close(); setup(me); }; };
+  $('[data-menu]').onclick = () => { const p = panel('Menu', html`<p class="t2">${me.name ? `${me.name}. ` : ''}${ago()}</p><button class="btn full" id="ph" style="margin-top:18px">${ic('phone', 'sm')}Home screen and alerts</button><div class="${me.sheet.on ? 'two' : ''}">${me.sheet.on ? html`<button class="btn" id="s">${ic('refresh', 'sm')}Read sheet</button>` : ''}<button class="btn ${me.sheet.on ? '' : 'full'}" id="o" ${me.sheet.on ? '' : raw('style="margin-top:10px"')}>${ic('logout', 'sm')}Change role</button></div>`); if ($('#s', p.el)) $('#s', p.el).onclick = (e) => busy(e.currentTarget, async () => { await readSheet(true); p.close(); }); $('#o', p.el).onclick = () => { p.close(); leave(); }; $('#ph', p.el).onclick = () => { p.close(); setup(me); }; };
 }
 
 /* ---------- alerts and staying together: every page looks every 10 seconds whether somebody saved something ---------- */
@@ -72,6 +72,7 @@ export async function render() {
   try { await PAGES[page].view[tab]($('#view'), () => n === run); } catch (e) { if (n !== run) return; console.error(e); $('#view').innerHTML = String(html`<div class="empty"><b>${e.message}</b><button class="btn" id="again">Try again</button></div>`); $('#again').onclick = render; }
 }
 async function readSheet(now) {
+  if (!me?.sheet.on) return;
   const was = me.sheet.changed, r = await api('/sync', { now }); await refreshMe(); if (!me) return; $$('[data-ago]').forEach((x) => { x.textContent = ago(); });
   if (now) toast(r.error || 'The sheet is up to date'); if ((now || me.sheet.changed !== was) && free()) render();
 }
@@ -83,24 +84,40 @@ async function signIn() {
   run++; const key = localStorage.getItem('raajply-link') || '';
   root.innerHTML = '<p class="wait" style="padding:60px 24px">Loading…</p>';
   let r; try { r = await api('/roles', { key }); } catch (e) { root.innerHTML = String(html`<div class="wait" style="padding:60px 24px">${e.message}<br><br><button class="btn" id="again">Try again</button></div>`); $('#again').onclick = signIn; return; }
-  const can = Object.keys(NAMES).filter((x) => r.open || r.pins[x]);
+  if (r.setup && !r.pins.admin) return firstTime(key);
+  const can = Object.keys(NAMES).filter((x) => r.open || r.mail || r.pins[x]);
   root.innerHTML = String(html`<div class="in"><div><a class="logo" href="/"><img src="/factory/img/raajply-emblem.png" alt=""><img src="/factory/img/raajply-wordmark.png" alt="Raajply" style="height:24px"></a>
     <form><h1>${can.length ? 'Who are you?' : 'Please open your link'}</h1><p class="t2">${can.length ? 'Tap your work to start.' : 'Use the link the factory sent you. It opens this page for you.'}</p>
-    ${can.map((x) => html`<button type="button" class="role" data-r="${x}">${ic(NAMES[x][2])}<div><b>${NAMES[x][0]}</b><small>${NAMES[x][1]}</small></div>${ic(r.pins[x] ? 'lock' : 'chevronRight', 'sm')}</button>`)}</form></div><img src="/factory/img/login.jpg" alt=""></div>`);
-  document.title = 'Raajply';
+    ${can.map((x) => html`<button type="button" class="role" data-r="${x}">${ic(NAMES[x][2])}<div><b>${NAMES[x][0]}</b><small>${NAMES[x][1]}</small></div>${ic(r.pins[x] ? 'lock' : 'chevronRight', 'sm')}</button>`)}${r.setup ? html`<button type="button" class="btn full" id="ag" style="margin-top:14px">Send the Admin email again</button>` : ''}</form></div><img src="/factory/img/login.jpg" alt=""></div>`);
+  document.title = 'Raajply'; if ($('#ag')) $('#ag').onclick = () => firstTime(key);
   const phone = await model();
-  $$('[data-r]').forEach((b) => { b.onclick = () => {
-    const role = b.dataset.r, must = role !== 'admin';
+  $$('[data-r]').forEach((b) => { b.onclick = async () => {
+    const role = b.dataset.r, must = role !== 'admin', byMail = r.mail && !must;
+    if (r.mail && !r.pins[role]) r = await api('/roles', { key }).catch(() => r); // Admin may have set it just now
+    if (r.mail && !r.pins[role]) return void panel(NAMES[role][0], html`<p>${must ? `Admin has not set a password for ${NAMES[role][0]} yet. Ask Admin to open Settings, then Passwords.` : 'Admin is not set up yet. Open the private setup link first.'}</p>`);
     const p = panel(NAMES[role][0], html`<form>${field('Your name', 'name', 'required maxlength="40" autocomplete="name"', ls('name'))}${field('This phone or computer', 'device', 'required maxlength="40"', ls('device') || phone)}
-      ${r.pins[role] ? html`<label class="f"><span>PIN</span><input name="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" required></label>` : ''}
-      <p class="note" style="margin-bottom:0">${ic('map')}<span>${must ? 'Your location is needed to enter. Admin sees your name, phone and location.' : 'Your location is saved with this login if you allow it.'}</span></p><div id="no" class="late" role="alert" style="margin-top:14px"></div><button class="btn dark full big">${must ? 'Allow location and enter' : 'Enter'}</button></form>`), f = $('form', p.el); (f.name.value ? f.pin || $('.dark', f) : f.name).focus();
+      ${byMail ? field('Email', 'email', 'type="email" required maxlength="120" autocomplete="username"', ls('email')) : ''}${r.pins[role] ? html`<label class="f"><span>Password</span><input name="pin" type="password" autocomplete="current-password" maxlength="64" required></label>` : ''}
+      <p class="note" style="margin-bottom:0">${ic('map')}<span>${must ? 'Your location is needed to enter. Admin sees your name, phone and location.' : 'Your location is saved with this login if you allow it.'}</span></p><div id="no" class="late" role="alert" style="margin-top:14px"></div><button class="btn dark full big">${must ? 'Allow location and enter' : 'Enter'}</button>${byMail ? html`<button type="button" class="btn full" id="fg" style="margin-top:10px">Forgot password</button>` : r.mail ? html`<p class="t2" style="margin-top:14px">Forgot the password? Admin can set a new one in Settings.</p>` : ''}</form>`), f = $('form', p.el); (f.name.value ? f.pin || $('.dark', f) : f.name).focus();
+    if (byMail) $('#fg', f).onclick = (e) => { if (!f.email.value.trim() || !f.email.checkValidity()) { $('#no', f).textContent = 'Write the Admin email first'; f.email.focus(); return; } const m = f.email.value.trim(); busy(e.currentTarget, async () => { await api('/forgot', { email: m }); p.close(); sent(m, `If ${m} is the Admin email, a link is on its way.`); }); };
     f.onsubmit = (e) => { e.preventDefault(); busy($('.dark', f), async () => {
       $('#no', f).textContent = ''; let loc = null; try { loc = await where(); } catch (x) { if (must) { $('#no', f).textContent = `${x.message} ${x.blocked ? how() : ''}`; return; } }
       const name = f.name.value.trim(), nick = f.device.value.trim();
-      try { const x = await api('/login', { role, pin: f.pin?.value, key, name, device: nick === phone ? phone : `${nick} (${phone})`.slice(0, 60), dev: ls('dev'), loc }); ls('name', name); ls('device', nick); ls('dev', x.dev); located = Date.now(); p.close(); await start(); if (needsSetup(me)) setup(me); }
+      try { const x = await api('/login', { role, email: f.email?.value, pin: f.pin?.value, key, name, device: nick === phone ? phone : `${nick} (${phone})`.slice(0, 60), dev: ls('dev'), loc }); ls('name', name); if (byMail) ls('email', f.email.value.trim()); ls('device', nick); ls('dev', x.dev); located = Date.now(); p.close(); await start(); if (needsSetup(me)) setup(me); }
       catch (x) { if (f.pin) { f.pin.value = ''; f.pin.focus(); } $('#no', f).textContent = x.message; }
     }); };
   }; });
+}
+/** What to do with the email that was just sent. */
+function sent(email, first) {
+  const p = panel('Check the email', html`<p>${first}</p><ol style="margin:16px 0 0 18px;display:grid;gap:8px"><li>Open the email and tap the link.</li><li>Write a new password and save it.</li><li>Come back here, tap Admin and enter with it.</li></ol><p class="t2" style="margin-top:16px">Not there after 2 minutes? Look in Spam.</p><button class="btn dark full big" id="k" style="margin-top:22px">OK</button>`);
+  ls('email', email); $('#k', p.el).onclick = () => p.close();
+}
+/** Opened with the private link before Admin has ever entered: choose where the password email goes. */
+function firstTime(key) {
+  root.innerHTML = String(html`<div class="in"><div><a class="logo" href="/"><img src="/factory/img/raajply-emblem.png" alt=""><img src="/factory/img/raajply-wordmark.png" alt="Raajply" style="height:24px"></a>
+    <form><h1>Set up Admin</h1><p class="t2">Write the email of the person who runs the factory. They get a link to choose their own password.</p>${field('Admin email', 'email', 'type="email" required maxlength="120" autocomplete="email"', ls('email'))}<div id="no" class="late" role="alert" style="margin-top:14px"></div><button class="btn dark full big">Send the email</button><button type="button" class="btn full" id="en" style="margin-top:10px">I have my password, let me enter</button></form></div><img src="/factory/img/login.jpg" alt=""></div>`);
+  document.title = 'Raajply'; const f = $('form'); $('#en').onclick = () => { localStorage.removeItem('raajply-link'); signIn(); };
+  f.onsubmit = (e) => { e.preventDefault(); busy($('.dark', f), async () => { $('#no', f).textContent = ''; try { const x = await api('/setup', { key, email: f.email.value }); sent(x.email, `The email went to ${x.email}. Wrong address? Use “Send the Admin email again”.`); signIn(); } catch (x) { $('#no', f).textContent = x.message; } }); };
 }
 /** Each time the app is opened, Production and Finance say where they are. Without it the page closes. */
 let located = 0, gate = null;

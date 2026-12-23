@@ -8,7 +8,8 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { today } = require('../util');
 const cloud = process.env.ERP_STORE === 'firestore';
-const EMPTY = { seq: 0, orders: [], status: {}, adds: [], counts: {}, workers: [], att: {}, amounts: {}, payments: [], expenses: [], balances: {}, machines: [], lists: {}, pins: {}, tries: {}, press: [], reports: [], sales: [], journal: [], cats: null, company: {}, devices: {}, logins: [], site: null, mark: '', vapid: null, log: [], done: [], secret: '' };
+const BOOK = process.env.FACTORY_BOOK || 'factory'; // another name starts an empty book; the old one stays in Firestore
+const EMPTY = { admin: null, mails: {}, seq: 0, orders: [], status: {}, adds: [], counts: {}, workers: [], att: {}, amounts: {}, payments: [], expenses: [], balances: {}, machines: [], lists: {}, pins: {}, tries: {}, press: [], reports: [], sales: [], journal: [], cats: null, company: {}, devices: {}, logins: [], site: null, mark: '', vapid: null, log: [], done: [], secret: '' };
 const fresh = (x) => ({ ...structuredClone(EMPTY), ...x });
 
 let cur = null; // { rev, data }
@@ -22,14 +23,14 @@ const readJson = (n) => { try { return JSON.parse(fs.readFileSync(file(n), 'utf8
 /* ---------- Firestore: each part is JSON text, cut into pieces because a document holds 1 MB ---------- */
 const PIECE = 300000; // letters; at most 3 bytes each
 const db = () => require('../firebase').db();
-const head = () => db().doc('factory/head');
-const pieces = (n, text) => {
+const head = () => db().doc(`${BOOK}/head`);
+const pieces = (n, text, book = BOOK) => {
   const l = []; let i = 0;
-  do { let e = i + PIECE; if (/[\uD800-\uDBFF]/.test(text[e - 1] || '')) e--; l.push([db().doc(`factory/${n}~${l.length}`), { t: text.slice(i, e) }]); i = e; } while (i < text.length); // never cut an emoji in half
+  do { let e = i + PIECE; if (/[\uD800-\uDBFF]/.test(text[e - 1] || '')) e--; l.push([db().doc(`${book}/${n}~${l.length}`), { t: text.slice(i, e) }]); i = e; } while (i < text.length); // never cut an emoji in half
   return l;
 };
-async function fromCloud(tx, parts) {
-  const refs = [], names = []; for (const [n, c] of Object.entries(parts)) for (let i = 0; i < c; i++) { refs.push(db().doc(`factory/${n}~${i}`)); names.push(n); }
+async function fromCloud(tx, parts, book = BOOK) {
+  const refs = [], names = []; for (const [n, c] of Object.entries(parts)) for (let i = 0; i < c; i++) { refs.push(db().doc(`${book}/${n}~${i}`)); names.push(n); }
   const text = {}; if (refs.length) (await tx.getAll(...refs)).forEach((d, i) => { text[names[i]] = (text[names[i]] || '') + d.data().t; });
   return Object.fromEntries(Object.entries(text).map(([n, x]) => [n, JSON.parse(x)]));
 }
@@ -62,7 +63,7 @@ async function save(fn) {
     const ok = await db().runTransaction(async (tx) => {
       const h = (await tx.get(head())).data() || { rev: 0 }; if (h.rev !== base.rev) return false;
       // Before the first change of a day, keep a copy of how everything was
-      if (h.rev && h.day !== day) { const l = pieces('x', JSON.stringify(base.data)); l.forEach(([, x], i) => tx.set(db().doc(`factoryBackups/${day}~${i}`), { ...x, of: l.length })); }
+      if (h.rev && h.day !== day) { const l = pieces('x', JSON.stringify(base.data)); l.forEach(([, x], i) => tx.set(db().doc(`${BOOK}Backups/${day}~${i}`), { ...x, of: l.length })); }
       for (const [ref, x] of writes) tx.set(ref, x);
       for (const [n, buf] of r.files) tx.set(db().doc(`factoryFiles/${n}`), { data: buf });
       tx.set(head(), { rev, parts, day }); return true;
@@ -80,13 +81,13 @@ async function readFile(n) {
 /** The last good copy of the Google Sheet, so the app still works when the sheet cannot be reached. */
 async function readSheet() {
   if (!cloud) return readJson('sheet.json');
-  return db().runTransaction(async (tx) => { const h = (await tx.get(db().doc('factory/sheet'))).data(); return h ? { ...(await fromCloud(tx, { sheetcopy: h.n })).sheetcopy, at: h.at } : null; }, { readOnly: true });
+  return db().runTransaction(async (tx) => { const h = (await tx.get(db().doc('factory/sheet'))).data(); return h ? { ...(await fromCloud(tx, { sheetcopy: h.n }, 'factory')).sheetcopy, at: h.at } : null; }, { readOnly: true });
 }
 /** same: nothing changed in the sheet, so only the time it was read is kept. */
 async function writeSheet(x, same) {
   if (!cloud) return put('sheet.json', JSON.stringify(x));
   if (same) return void (await db().doc('factory/sheet').update({ at: x.at }));
-  const l = pieces('sheetcopy', JSON.stringify(x)), w = db().batch(); for (const [ref, y] of l) w.set(ref, y); w.set(db().doc('factory/sheet'), { n: l.length, at: x.at }); await w.commit();
+  const l = pieces('sheetcopy', JSON.stringify(x), 'factory'), w = db().batch(); for (const [ref, y] of l) w.set(ref, y); w.set(db().doc('factory/sheet'), { n: l.length, at: x.at }); await w.commit();
 }
 /** Goes up with every change, so a page knows when to read again. */
 const rev = () => cur?.rev || 0;

@@ -329,7 +329,7 @@ test('government ID: only the last four digits, until Admin has a PIN and asks',
   await refused(400, '/workers', { name: 'X', pay: 'day', idType: 'Aadhaar', idNo: '123' });
   await refused(403, '/idno', { id });
   jar.oldAdmin = jar.admin;
-  const r = await call('POST', '/pins', { role: 'admin', pin: '246890' }, 'admin'); good(r); jar.admin = r.cookie;
+  const r = await call('POST', '/pins', { role: 'admin', pin: '246890ab' }, 'admin'); good(r); jar.admin = r.cookie;
   assert.deepEqual(await post('/idno', { id }), { type: 'Aadhaar', no });
   await refused(403, '/idno', { id }, 'production');
   assert.equal((await get('/workers')).list.find((w) => w.id === id).idLast, '1234');
@@ -343,15 +343,15 @@ test('PIN: old and forged cookies stop working, five wrong tries lock', async (t
   const [name, v] = jar.admin.split('='), [role, dev, st, exp, sig] = v.split('.');
   for (const x of [`${role}.${dev}.${st}.${exp}.${'0'.repeat(64)}`, `${role}.${dev}.${st}.${Number(exp) + 1}.${sig}`, `admin.${jar.production.split('=')[1].split('.').slice(1).join('.')}`, `admin.${dev}.open.${exp}.${sig}`, `${role}.${st}.${exp}.${sig}`]) await refused(401, '/me', null, `${name}=${x}`);
 
-  await post('/pins', { role: 'finance', pin: '135790' }); await refused(401, '/me', null, 'finance');
-  const wrong = await enter('finance', { pin: '000090' }); assert.equal(wrong.status, 401); assert.equal(wrong.cookie, '');
+  await post('/pins', { role: 'finance', pin: '135790ab' }); await refused(401, '/me', null, 'finance');
+  const wrong = await enter('finance', { pin: '000090ab' }); assert.equal(wrong.status, 401); assert.equal(wrong.cookie, '');
   assert.equal((await enter('finance')).status, 401, 'being local does not skip a PIN');
-  const first = await enter('finance', { pin: '135790' }); good(first); assert.equal((await call('GET', '/me', null, first.cookie)).status, 200);
-  for (let i = 0; i < 5; i++) assert.match((await enter('finance', { pin: '000090' })).data.error, /Wrong PIN/);
-  assert.match((await enter('finance', { pin: '135790' })).data.error, /Too many/, 'locked even with the right PIN');
-  restart(); assert.match((await enter('finance', { pin: '135790' })).data.error, /Too many/, 'a restart does not unlock');
-  const real = Date.now, m = t.mock.method(Date, 'now', () => real() + 61e3); good(await enter('finance', { pin: '135790' })); m.mock.restore();
-  await post('/pins', { role: 'finance', pin: '864290' }); assert.equal((await call('GET', '/me', null, first.cookie)).status, 401, 'a new PIN signs out the old one');
+  const first = await enter('finance', { pin: '135790ab' }); good(first); assert.equal((await call('GET', '/me', null, first.cookie)).status, 200);
+  for (let i = 0; i < 5; i++) assert.match((await enter('finance', { pin: '000090ab' })).data.error, /Wrong password/);
+  assert.match((await enter('finance', { pin: '135790ab' })).data.error, /Too many/, 'locked even with the right PIN');
+  restart(); assert.match((await enter('finance', { pin: '135790ab' })).data.error, /Too many/, 'a restart does not unlock');
+  const real = Date.now, m = t.mock.method(Date, 'now', () => real() + 61e3); good(await enter('finance', { pin: '135790ab' })); m.mock.restore();
+  await post('/pins', { role: 'finance', pin: '864290ab' }); assert.equal((await call('GET', '/me', null, first.cookie)).status, 401, 'a new PIN signs out the old one');
 });
 
 test('what was typed is still there after a restart', async () => {

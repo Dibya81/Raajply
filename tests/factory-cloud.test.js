@@ -18,7 +18,7 @@ else main();
 
 function main() {
   const procs = [];
-  const serve = () => new Promise((ok, no) => { const p = fork(__filename, ['serve'], { execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] }); procs.push(p); p.once('message', (port) => ok(`http://127.0.0.1:${port}`)); p.once('exit', (c) => no(new Error(`server stopped (${c})`))); });
+  const serve = (env = {}) => new Promise((ok, no) => { const p = fork(__filename, ['serve'], { execArgv: [], env: { ...process.env, ...env }, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] }); procs.push(p); p.once('message', (port) => ok(`http://127.0.0.1:${port}`)); p.once('exit', (c) => no(new Error(`server stopped (${c})`))); });
   /** A store that remembers nothing, like a new Cloud Functions instance. */
   const instance = () => { const k = require.resolve('../server/factory/store'); delete require.cache[k]; return require(k); };
   const call = async (base, method, p, body, cookie) => { const r = await fetch(`${base}/api/f${p}`, { method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: body && JSON.stringify(body) }); return { status: r.status, raw: Buffer.from(await r.clone().arrayBuffer()), data: await r.json().catch(() => null), set: r.headers.get('set-cookie') || '' }; };
@@ -90,20 +90,49 @@ function main() {
 
   test('open days: PINs need the setup link and ID numbers stay hidden', async () => {
     const { id } = good(await call(A, 'POST', '/workers', { name: 'Zed Person', pay: 'day', rate: 1, idType: 'PAN', idNo: 'ABCDE1234F' }, admin));
-    for (const key of [undefined, 'wrong']) assert.equal((await call(A, 'POST', '/pins', { role: 'finance', pin: '135790', key }, admin)).status, 403);
-    const r = await call(A, 'POST', '/pins', { role: 'admin', pin: '246890', key: KEY }, admin); good(r); const now = r.set.split(';')[0];
+    for (const key of [undefined, 'wrong']) assert.equal((await call(A, 'POST', '/pins', { role: 'finance', pin: '135790ab', key }, admin)).status, 403);
+    const r = await call(A, 'POST', '/pins', { role: 'admin', pin: '246890ab', key: KEY }, admin); good(r); const now = r.set.split(';')[0];
     assert.equal((await call(A, 'POST', '/idno', { id }, now)).status, 403, 'hidden until the open days end');
     good(await call(A, 'POST', '/pins', { role: 'admin', pin: '', key: KEY }, now)); admin = good(await call(A, 'GET', '/me', null, admin)) && admin;
   });
   test('wrong PINs are counted across servers', async () => {
-    good(await call(A, 'POST', '/pins', { role: 'finance', pin: '135790', key: KEY }, admin));
-    for (let i = 0; i < 5; i++) assert.match((await call(i % 2 ? A : B, 'POST', '/login', { ...HERE, role: 'finance', pin: '000090' })).data.error, /Wrong PIN/);
-    for (const s of [A, B]) assert.match((await call(s, 'POST', '/login', { ...HERE, role: 'finance', pin: '135790' })).data.error, /Too many/);
+    good(await call(A, 'POST', '/pins', { role: 'finance', pin: '135790ab', key: KEY }, admin));
+    for (let i = 0; i < 5; i++) assert.match((await call(i % 2 ? A : B, 'POST', '/login', { ...HERE, role: 'finance', pin: '000090ab' })).data.error, /Wrong password/);
+    for (const s of [A, B]) assert.match((await call(s, 'POST', '/login', { ...HERE, role: 'finance', pin: '135790ab' })).data.error, /Too many/);
   });
 
   test('an unchanged sheet keeps its data and only moves the time it was read', async () => {
     const st = instance(), old = await st.readSheet(), at = Date.now() + 5; await st.writeSheet({ ...old, at }, true); const x = await instance().readSheet();
     assert.equal(x.at, at); assert.deepEqual({ ...x, at: 0 }, { ...old, at: 0 });
+  });
+  test('email login: the private link chooses Admin, Admin sets the rest, and a reset signs Admin out', async () => {
+    const AUTH = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099', idp = `http://${AUTH}/identitytoolkit.googleapis.com/v1/accounts`, E = 'owner@example.com', key = KEY;
+    const json = (u, b) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' }, body: JSON.stringify(b) }).then((r) => r.json());
+    const mails = async () => (await (await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT}/oobCodes`)).json()).oobCodes.filter((x) => x.email === E);
+    const choose = async (newPassword) => json(`${idp}:resetPassword?key=fake`, { oobCode: (await mails()).pop().oobCode, newPassword });
+    await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT}/accounts`, { method: 'DELETE', headers: { Authorization: 'Bearer owner' } });
+    await json(`${idp}:signUp?key=fake`, { email: E, password: 'stranger-was-here' }); // someone took the address first
+    const M = await serve({ FACTORY_WEB_KEY: 'fake', FACTORY_BOOK: 'factoryTest', FACTORY_OPEN_UNTIL: '2026-12-18', FIREBASE_AUTH_EMULATOR_HOST: AUTH });
+    const login = (role, more) => call(M, 'POST', '/login', { ...HERE, role, ...more }), soon = () => new Promise((ok) => setTimeout(ok, 1100));
+    for (const role of ['admin', 'finance', 'production']) assert.equal((await login(role, { pin: 'anything1' })).status, 401, 'nobody enters before the setup, open days or not');
+    for (const k of [undefined, 'wrong']) assert.equal((await call(M, 'POST', '/setup', { key: k, email: E })).status, 403);
+    assert.equal((await call(M, 'POST', '/setup', { key, email: 'not an email' })).status, 400);
+    good(await call(M, 'POST', '/setup', { key, email: E })); assert.equal((await mails()).length, 1); assert.equal((await call(M, 'POST', '/setup', { key, email: E })).status, 429);
+    assert.match((await login('admin', { email: E, pin: 'stranger-was-here' })).data.error, /Wrong email or password/, 'the old password of that address stopped working');
+    await choose('owner-pass-1'); assert.match((await login('admin', { email: 'other@example.com', pin: 'owner-pass-1' })).data.error, /Wrong email or password/);
+    await soon(); const r = await login('admin', { email: ' Owner@Example.com ', pin: 'owner-pass-1' }); good(r); const adm = r.set.split(';')[0];
+    const me = good(await call(M, 'GET', '/me', null, adm)); assert.equal(me.email, E); assert.equal(me.sheet.on, false); assert.deepEqual(me.lists.party, ['Test Party'], 'the lists stay');
+    assert.deepEqual(good(await call(M, 'GET', '/orders', null, adm)), [], 'the book is empty'); assert.equal((await call(M, 'POST', '/setup', { key, email: 'thief@example.com' })).status, 403, 'the link is closed once Admin has entered');
+    assert.match((await login('finance', { pin: 'finance-1' })).data.error, /Admin has not set a password/);
+    assert.equal((await call(M, 'POST', '/pins', { role: 'finance', pin: 'short' }, adm)).status, 400); assert.equal((await call(M, 'POST', '/pins', { role: 'finance', pin: '' }, adm)).status, 400); assert.equal((await call(M, 'POST', '/pins', { role: 'admin', pin: 'long-enough' }, adm)).status, 400);
+    good(await call(M, 'POST', '/pins', { role: 'finance', pin: 'finance-1' }, adm)); assert.equal((await login('finance', { pin: 'finance-2' })).status, 401); const f = await login('finance', { pin: 'finance-1' }); good(f);
+    assert.equal(good(await call(M, 'GET', '/me', null, f.set.split(';')[0])).email, undefined); assert.equal((await call(M, 'POST', '/pins', { role: 'finance', pin: 'finance-9' }, f.set.split(';')[0])).status, 403);
+    assert.deepEqual(good(await call(M, 'POST', '/forgot', { email: 'other@example.com' })), {}); assert.equal((await mails()).length, 0, 'strangers get no email and no hint');
+    const N = await serve({ FACTORY_WEB_KEY: 'fake', FACTORY_BOOK: 'factoryTest', FIREBASE_AUTH_EMULATOR_HOST: AUTH });
+    assert.deepEqual(good(await call(N, 'POST', '/forgot', { email: E })), {}); assert.equal((await mails()).length, 0, 'not twice in a minute');
+    await soon(); await soon(); await json(`${idp}:sendOobCode?key=fake`, { requestType: 'PASSWORD_RESET', email: E }); await choose('owner-pass-2'); const O = await serve({ FACTORY_WEB_KEY: 'fake', FACTORY_BOOK: 'factoryTest', FIREBASE_AUTH_EMULATOR_HOST: AUTH });
+    assert.equal((await call(O, 'GET', '/me', null, adm)).status, 401, 'a new password signs the old phones out'); good(await login('admin', { email: E, pin: 'owner-pass-2' }));
+    assert.equal(good(await call(A, 'GET', '/orders', null, admin)).length, 10, 'the old book is still there');
   });
   test('everything is still there on a brand new server', async () => {
     const N = await serve();

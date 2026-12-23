@@ -2,13 +2,14 @@
 /**
  * The factory app: Production, Finance, Admin. Served at /app, API at /api/f/*.
  * Reads the factory's Google Sheet and keeps what people type here. Settings (never in Git):
- *   FACTORY_SHEET_ID     the Google Sheet to read
+ *   FACTORY_SHEET_ID     the Google Sheet to read. Without it only the lists of the last copy are used, and the book is the app itself
  *   FACTORY_OPEN_UNTIL   YYYY-MM-DD: until the end of that day people pick a role and enter without a PIN
  *   FACTORY_LINK_KEY     with it, only a device that opened /app?k=<key> may enter without a PIN
- *   FACTORY_SETUP_KEY    during the open days, only a device that opened /app?k=<key> may set PINs
+ *   FACTORY_SETUP_KEY    only a device that opened /app?k=<key> may choose Admin's email, until Admin has entered once
+ *   FACTORY_WEB_KEY      switches on the email login for Admin, see mail.js. Then nobody enters without a password
  */
 const crypto = require('crypto'), fs = require('fs');
-const sheetLib = require('./sheet'), C = require('./calc'), { analytics, saleLines, area } = require('./stats'), { ledger } = require('./ledger'), store = require('./store'), push = require('./push');
+const sheetLib = require('./sheet'), C = require('./calc'), { analytics, saleLines, area } = require('./stats'), { ledger } = require('./ledger'), store = require('./store'), push = require('./push'), mail = require('./mail');
 const { HttpError, today } = require('../util');
 const Err = HttpError, SYNC_MS = 60e3; // look at the sheet once a minute while someone uses the app
 
@@ -55,7 +56,8 @@ const id = () => ++a.seq;
 const rs = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
 
 /** The sheet as last read. Cloud instances share the copy kept in the store. */
-async function loadSheet() { if (!s || (store.cloud && Date.now() - s.at > SYNC_MS)) { const x = await store.readSheet(); if (x && (!s || x.at > s.at)) s = x; } return (s ||= BLANK); }
+const sheetOn = () => !!(process.env.FACTORY_SHEET_ID || process.env.FACTORY_SHEET_FILE);
+async function loadSheet() { if (!sheetOn() && !s && mail.on()) { const x = await store.readSheet(); return (s = { ...BLANK, lists: x?.lists || {}, guide: x?.guide || [], at: x?.at || 1 }); } if (!s || ((sheetOn() || !mail.on()) && store.cloud && Date.now() - s.at > SYNC_MS)) { const x = await store.readSheet(); if (x && (!s || x.at > s.at)) s = x; } return (s ||= BLANK); }
 function sync() {
   return (syncing ||= (async () => {
     await null; // so `syncing` is set before anything can fail
@@ -90,7 +92,7 @@ const worker = ({ idNo, ...w }) => ({ ...w, idLast: idNo ? idNo.slice(-4) : '' }
 const P = ['production', 'admin'], F = ['finance', 'admin'], A = ['admin'], ALL = ['production', 'finance', 'admin'], R = {};
 const get = (p, who, fn) => { R[`GET ${p}`] = { who, fn }; }, post = (p, who, fn) => { R[`POST ${p}`] = { who, fn }; };
 
-get('/me', ALL, (q, role, dev) => ({ role, today: today(), lists: lists(), machines: a.machines.filter((m) => !m.gone), types: C.types(a), company: a.company, guide: s.guide || [], ids: IDS, name: a.devices[dev]?.name || '', alerts: { key: a.vapid.pub, on: !!a.devices[dev]?.sub }, sheet: { at: s.at, changed: s.changed || s.at, stale: Date.now() - s.at > SYNC_MS, error: syncError } }));
+get('/me', ALL, (q, role, dev) => ({ role, today: today(), lists: lists(), machines: a.machines.filter((m) => !m.gone), types: C.types(a), company: a.company, guide: s.guide || [], ids: IDS, name: a.devices[dev]?.name || '', alerts: { key: a.vapid.pub, on: !!a.devices[dev]?.sub }, email: role === 'admin' ? a.admin?.email || '' : undefined, sheet: { on: sheetOn(), at: s.at, changed: s.changed || s.at, stale: sheetOn() && Date.now() - s.at > SYNC_MS, error: syncError } }));
 
 const PRESS = ['15 Delight', '10 Delight', '7 Delight'];
 // Orders
@@ -140,7 +142,7 @@ post('/workers', P, (b, role) => {
   save(role, `Worker saved: ${w.name}`); return { id: w.id };
 });
 post('/workers/remove', P, (b, role) => { const w = a.workers.find((x) => x.id === Number(b.id)); if (!w) throw new Err(404, 'Worker not found'); w.gone = b.undo ? undefined : today(); save(role, `Worker ${b.undo ? 'brought back' : 'removed'}: ${w.name}`); return {}; });
-post('/idno', A, (q, role) => { if (!a.pins.admin) throw new Err(403, 'Set a PIN for Admin first, so nobody else can see ID numbers'); if (store.cloud && openDay()) throw new Err(403, 'ID numbers can be seen once the days without login are over'); const w = a.workers.find((x) => x.id === Number(q.id)); if (!w) throw new Err(404, 'Worker not found'); save(role, `Looked at the ID of ${w.name}`); return { type: w.idType, no: w.idNo || '' }; });
+post('/idno', A, (q, role) => { if (!has('admin')) throw new Err(403, 'Set a password for Admin first, so nobody else can see ID numbers'); if (store.cloud && !mail.on() && openDay()) throw new Err(403, 'ID numbers can be seen once the days without login are over'); const w = a.workers.find((x) => x.id === Number(q.id)); if (!w) throw new Err(404, 'Worker not found'); save(role, `Looked at the ID of ${w.name}`); return { type: w.idType, no: w.idNo || '' }; });
 post('/marks', P, (b, role) => {
   let n = 0;
   for (const m of (Array.isArray(b.marks) ? b.marks : []).slice(0, 2000)) {
@@ -254,7 +256,7 @@ post('/push', ALL, (b, role, dev) => { const d = a.devices[dev]; if (!b.sub) { d
 const dist = (p) => { if (!a.site || p?.lat == null) return null; const R0 = 6371e3, k = Math.PI / 180, h = Math.sin(((p.lat - a.site.lat) * k) / 2) ** 2 + Math.cos(p.lat * k) * Math.cos(a.site.lat * k) * Math.sin(((p.lon - a.site.lon) * k) / 2) ** 2; return Math.round(2 * R0 * Math.asin(Math.min(1, Math.sqrt(h)))); };
 const far = (p) => { const m = dist(p); return m == null ? '' : m < 300 ? ', at the factory' : `, ${m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`} from the factory`; };
 get('/logins', A, (q, role, dev) => {
-  const open = !a.pins.admin, spot = (x) => ({ dist: dist(x), acc: x.acc, ...(open || x.lat == null ? {} : { lat: x.lat, lon: x.lon }) }); // exact places only once Admin itself has a PIN
+  const open = !has('admin'), spot = (x) => ({ dist: dist(x), acc: x.acc, ...(open || x.lat == null ? {} : { lat: x.lat, lon: x.lon }) }); // exact places only once Admin itself has a password
   return { open, site: !!a.site, devices: Object.entries(a.devices).map(([k, d]) => ({ no: d.no, name: d.name, model: d.model, role: d.role, first: d.first, at: d.at, ok: !!d.ok && d.st === stamp(d.role), blocked: !!d.blocked, alerts: !!d.sub, me: k === dev, ...spot(d) })).sort((x, y) => y.at - x.at), logins: a.logins.slice(0, 200).map((x) => ({ at: x.at, kind: x.kind, role: x.role, no: x.no, name: x.name, model: x.model, ...spot(x) })) };
 });
 post('/logins/device', A, (b, role, dev) => {
@@ -286,7 +288,7 @@ get('/admin', A, () => {
   return { today: t, pressed: { date: last, n: pd[last] || 0 }, week: Array.from({ length: 14 }, (_, i) => { const d = C.add(t, i - 13); return { date: d, n: pd[d] || 0 }; }), godown: C.godownDays(s, a, t, 1)[0], stock: k.total, uncounted: k.uncounted, types: k.list.length,
     waiting: o.filter((x) => x.left && (x.done || x.source === 'app')).map((x) => ({ key: x.key, no: x.no, party: x.party, n: x.n, done: x.done, left: x.left })),
     orders: Object.fromEntries(C.ORDER.map((x) => [x, o.filter((y) => y.status === x).length])), workers: W.length, present: W.filter((w) => ['P', 'H'].includes(m[w.id]?.s)).length, marked: W.filter((w) => m[w.id]).length,
-    money: C.money(s, a, `${t.slice(0, 7)}-01`, t), noAmount: B.filter((b) => !b.total).length, noBalance: pt.filter((p) => !p.base).length, parties: pt.length, pins: Object.fromEntries(ALL.map((r) => [r, !!a.pins[r]])), log: a.log.slice(0, 60).map(({ dev, ...x }) => x) };
+    money: C.money(s, a, `${t.slice(0, 7)}-01`, t), noAmount: B.filter((b) => !b.total).length, noBalance: pt.filter((p) => !p.base).length, parties: pt.length, pins: Object.fromEntries(ALL.map((r) => [r, has(r)])), log: a.log.slice(0, 60).map(({ dev, ...x }) => x) };
 });
 get('/machines', P, () => a.machines.filter((m) => !m.gone).map((m) => { const e = a.expenses.filter((x) => x.machine === m.id).sort((x, y) => y.date.localeCompare(x.date) || y.id - x.id); return { ...m, total: C.sum(e, (x) => x.amount), year: C.sum(e.filter((x) => C.year(x.date) === C.year(today())), (x) => x.amount), months: months(6).map((k) => ({ k, n: C.sum(e.filter((x) => x.date.startsWith(k)), (x) => x.amount) })), month: C.sum(e.filter((x) => x.date.startsWith(today().slice(0, 7))), (x) => x.amount), cats: Object.entries(e.reduce((o, x) => ({ ...o, [x.cat]: (o[x.cat] || 0) + x.amount }), {})).map(([k, n]) => ({ k, n })), list: e.slice(0, 50) }; }));
 post('/machines', A, (b, role) => { const v = { name: str(b.name, 'Machine name', 40) }; if (a.machines.some((m) => !m.gone && m.id !== Number(b.id) && m.name.toLowerCase() === v.name.toLowerCase())) throw new Err(400, 'There is already a machine with this name'); let m = a.machines.find((x) => x.id === Number(b.id)); if (!m) a.machines.push((m = { id: id() })); Object.assign(m, v); save(role, `Machine saved: ${m.name}`); return { id: m.id }; });
@@ -294,23 +296,26 @@ post('/machines/remove', A, (b, role) => { const m = a.machines.find((x) => x.id
 post('/lists', A, (b, role) => { const k = one(b.list, LISTS, 'list'), v = str(b.value, 'Name', 60).replaceAll('|', ' '); if (b.remove) a.lists[k] = (a.lists[k] || []).filter((x) => x !== v); else { if (lists()[k].some((x) => x.toLowerCase() === v.toLowerCase())) throw new Err(400, 'It is already in the list'); (a.lists[k] ||= []).push(v); } save(role, `${v} ${b.remove ? 'removed from' : 'added to'} the ${k} list`); return {}; });
 get('/lists/own', A, () => a.lists);
 post('/pins', A, (b, role) => {
-  const r = one(b.role, ALL, 'person'), pin = String(b.pin || ''); if (pin && !/^\d{6,8}$/.test(pin)) throw new Err(400, 'A PIN has 6 to 8 digits');
-  if (store.cloud && openDay() && !hasKey(b.key)) throw new Err(403, 'While there is no login, PINs can only be set from the private setup link');
-  if (store.cloud && !pin && !openDay()) throw new Err(400, 'Set a new PIN instead. Without one, nobody could enter');
+  const r = one(b.role, ALL, 'person'), pin = String(b.pin || ''); if (pin && (pin.length < 8 || pin.length > 64)) throw new Err(400, 'A password has at least 8 letters or numbers');
+  if (mail.on() && r === 'admin') throw new Err(400, 'The Admin password is changed from the email');
+  if (store.cloud && !mail.on() && openDay() && !hasKey(b.key)) throw new Err(403, 'While there is no login, passwords can only be set from the private setup link');
+  if (store.cloud && !pin && (mail.on() || !openDay())) throw new Err(400, 'Set a new password instead. Without one, nobody could enter');
   if (pin) { const salt = crypto.randomBytes(12).toString('hex'); a.pins[r] = { salt, hash: crypto.scryptSync(pin, salt, 32).toString('hex') }; } else delete a.pins[r];
-  save(role, `PIN ${pin ? 'set' : 'removed'} for ${r}`); return {};
+  save(role, `Password ${pin ? 'set' : 'removed'} for ${NAME[r]}`); return {};
 });
 
 /* ---------- sign-in ---------- */
 const COOKIE = '__session'; // the only cookie Firebase Hosting passes on
 const same = (x, y) => { x = Buffer.from(String(x)); y = Buffer.from(String(y)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const sign = (x) => crypto.createHmac('sha256', a.secret).update(x).digest('hex');
-/** Changing or removing a PIN signs that role out everywhere, and so does the end of the open days. */
-const stamp = (role) => a.pins[role]?.salt.slice(0, 8) || 'open';
+/** Changing or removing a password signs that role out everywhere, and so does the end of the open days. */
+const viaMail = (role) => role === 'admin' && mail.on();
+const has = (role) => (viaMail(role) ? !!a.admin?.seen : !!a.pins[role]);
+const stamp = (role) => (viaMail(role) ? a.admin?.uid.slice(0, 8) : a.pins[role]?.salt.slice(0, 8)) || 'open';
 const local = (req) => !store.cloud && !process.env.VERCEL && /^(::1|::ffff:127\.0\.0\.1|127\.0\.0\.1)$/.test(req.socket?.remoteAddress || '') && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host || '');
 const openDay = () => !!process.env.FACTORY_OPEN_UNTIL && today() <= process.env.FACTORY_OPEN_UNTIL;
 const hasKey = (k) => !!k && [process.env.FACTORY_SETUP_KEY, process.env.FACTORY_LINK_KEY].some((x) => x && same(k, x));
-const mayEnter = (req, key) => local(req) || (openDay() && (!process.env.FACTORY_LINK_KEY || same(key || '', process.env.FACTORY_LINK_KEY)));
+const mayEnter = (req, key) => !mail.on() && (local(req) || (openDay() && (!process.env.FACTORY_LINK_KEY || same(key || '', process.env.FACTORY_LINK_KEY))));
 const DAYS30 = 30 * 864e5, LOCATE = 12 * 36e5; // Production and Finance say where they are at least every 12 hours
 const cookieFor = (role, dev, secure) => { const x = `${role}.${dev}.${stamp(role)}.${Date.now() + DAYS30}`; return { 'Set-Cookie': `${COOKIE}=${x}.${sign(x)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure}` }; };
 function whoami(req) {
@@ -318,8 +323,8 @@ function whoami(req) {
   const [, role, dev, st, exp, sig] = m, d = a.devices[dev];
   if (!same(sig, sign(`${role}.${dev}.${st}.${exp}`)) || Number(exp) < Date.now() || !ALL.includes(role) || st !== stamp(role)) return null;
   if (!d || !d.ok || d.blocked || d.role !== role) return null; // signed out or blocked by Admin
-  if (st === 'open' && !local(req) && !openDay()) return null;
-  return { role, dev };
+  if (st === 'open' && (mail.on() || (!local(req) && !openDay()))) return null;
+  return { role, dev, from: Number(exp) - DAYS30 };
 }
 /** Where a phone is. need: refuse without it. */
 function place(l, need) {
@@ -328,20 +333,21 @@ function place(l, need) {
   if (need) throw new Err(400, 'Location is needed to enter. Allow it and try again.'); return null;
 }
 function visit(kind, role, d) { a.logins.unshift({ at: Date.now(), kind, role, no: d.no || null, name: d.name, model: d.model, ...(d.lat != null ? { lat: d.lat, lon: d.lon, acc: d.acc } : {}) }); if (a.logins.length > 600) a.logins.length = 600; }
-function login(req, b) {
-  if (!a.pins[b.role] && !mayEnter(req, b.key)) throw new Err(401, 'Please open the link you were given');
-  const role = one(b.role, ALL, 'role'), p = a.pins[role], name = str(b.name, 'Your name', 40), model = str(b.device, 'The name of this phone', 60), loc = place(b.loc, role !== 'admin'), old = /^[a-f0-9]{32}$/.test(b.dev || '') && a.devices[b.dev];
+function login(req, b, pass) {
+  const role = one(b.role, ALL, 'role'), p = viaMail(role) ? a.admin : a.pins[role];
+  if (!p && !mayEnter(req, b.key)) throw new Err(401, !mail.on() ? 'Please open the link you were given' : role === 'admin' ? 'Admin is not set up yet' : `Admin has not set a password for ${NAME[role]} yet`);
+  const name = str(b.name, 'Your name', 40), model = str(b.device, 'The name of this phone', 60), loc = place(b.loc, role !== 'admin'), old = /^[a-f0-9]{32}$/.test(b.dev || '') && a.devices[b.dev];
   if (old && old.blocked) return { wrong: 'Admin has blocked this phone' };
   if (p) {
     const t = (a.tries[role] ||= { n: 0, until: 0 });
     if (Date.now() < t.until && !hasKey(b.key)) return { wrong: 'Too many wrong tries. Wait one minute.' };
-    if (!b.pin) return { wrong: 'Enter your PIN' };
-    if (!same(crypto.scryptSync(String(b.pin), p.salt, 32).toString('hex'), p.hash)) {
+    if (!b.pin) return { wrong: 'Enter your password' };
+    if (viaMail(role) ? pass !== a.admin.uid : !same(crypto.scryptSync(String(b.pin).slice(0, 64), p.salt, 32).toString('hex'), p.hash)) {
       visit('wrong', role, { name, model, ...loc });
-      if (++t.n >= 5) { t.n = 0; t.until = Date.now() + 60e3; actor = ''; save('admin', `5 wrong PINs for ${NAME[role]}, last by ${name} on ${model}${far(loc)}`, { go: 'logins' }); a.log[0].alarm = true; }
-      return { wrong: 'Wrong PIN' };
+      if (++t.n >= 5) { t.n = 0; t.until = Date.now() + 60e3; actor = ''; save('admin', `5 wrong passwords for ${NAME[role]}, last by ${name} on ${model}${far(loc)}`, { go: 'logins' }); a.log[0].alarm = true; }
+      return { wrong: viaMail(role) ? 'Wrong email or password' : 'Wrong password' };
     }
-    t.n = 0;
+    t.n = 0; if (viaMail(role)) a.admin.seen ||= Date.now();
   }
   const dev = old ? b.dev : crypto.randomBytes(16).toString('hex'), now = Date.now(), d = (a.devices[dev] ||= { no: Math.max(0, ...Object.values(a.devices).map((x) => x.no)) + 1, first: now, read: a.seq });
   if (d.role !== role) delete d.sub; Object.assign(d, { name, model, role, ok: true, st: stamp(role), at: now, seen: now }, loc || {});
@@ -355,6 +361,18 @@ function here(role, dev, b) {
   if (away > 18e5) visit('open', role, d);
   if (away > 4 * 36e5) { actor = dev; save(role, `${d.name} opened ${NAME[role]} on ${d.model}${far(loc)}`, { go: 'logins' }); } return {};
 }
+const address = (v) => { const e = str(v, 'Email', 120).toLowerCase(); if (!/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(e)) throw new Err(400, 'Check the email address'); return e; };
+/** At most one email a minute and 20 a day, so nobody can flood the inbox. */
+function mayMail() { const t = today(), m = a.mails; if (Date.now() - (m.at || 0) < 60e3 || (m.day === t && m.n >= 20)) return false; a.mails = { at: Date.now(), day: t, n: m.day === t ? m.n + 1 : 1 }; return true; }
+/** The first time: whoever has the private link chooses Admin's email. Closed for good once Admin has entered. */
+async function setupAdmin(b) {
+  if (!mail.on() || !process.env.FACTORY_SETUP_KEY || !same(b.key || '', process.env.FACTORY_SETUP_KEY)) throw new Err(403, 'Please open the private setup link');
+  const email = address(b.email); if (a.admin?.seen) throw new Err(403, 'Admin is already set up. Use Forgot password.');
+  if (!(await change(mayMail))) throw new Err(429, 'An email was just sent. Wait one minute, then try again.');
+  const uid = await mail.account(email); await change(() => { if (a.admin?.seen) throw new Err(403, 'Admin is already set up. Use Forgot password.'); a.admin = { email, uid }; }); await mail.send(email); return { email };
+}
+/** Forgot password. The answer is always the same, so it does not tell strangers which email is Admin's. */
+async function forgot(b) { const email = address(b.email); if (mail.on() && a.admin?.email === email && (await change(() => { if (!mayMail()) return false; save('admin', 'Password email sent to Admin', { go: 'logins' }); return true; }))) await mail.send(email); return {}; }
 function body(req) {
   if (req.body !== undefined) return Promise.resolve(req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body) ? req.body : {}); // Cloud Functions has read it already
   return new Promise((ok, no) => { let n = 0; const l = []; req.on('data', (c) => { if ((n += c.length) > 2e6) { no(new Err(413, 'That photo is too big')); req.destroy(); } else l.push(c); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(l).toString() || '{}') || {}); } catch { no(new Err(400, 'Could not read that')); } }); req.on('error', no); });
@@ -370,13 +388,18 @@ async function handle(req, res, pathname, query) {
     if (isPost && !/^application\/json/.test(req.headers['content-type'] || '')) throw new Err(415, 'Not allowed');
     const b = isPost ? await body(req) : null;
     const [now] = await Promise.all([store.read(), loadSheet()]); a = now;
-    if (p === '/roles' && isPost) return send(200, { pins: Object.fromEntries(ALL.map((r) => [r, !!a.pins[r]])), open: mayEnter(req, b.key) });
-    if (p === '/login' && isPost) { let news; const r = await change(() => { const x = login(req, b); news = fresh; return x; }); a = await store.read(); await tell(news); if (r.wrong) throw new Err(401, r.wrong); return send(200, { dev: r.dev }, cookieFor(r.role, r.dev, secure)); }
+    if (p === '/roles' && isPost) return send(200, { pins: Object.fromEntries(ALL.map((r) => [r, viaMail(r) ? !!a.admin : !!a.pins[r]])), open: mayEnter(req, b.key), mail: mail.on(), setup: mail.on() && !a.admin?.seen && !!process.env.FACTORY_SETUP_KEY && same(b.key || '', process.env.FACTORY_SETUP_KEY) });
+    if (p === '/setup' && isPost) return send(200, await setupAdmin(b));
+    if (p === '/forgot' && isPost) return send(200, await forgot(b));
+    if (p === '/login' && isPost) {
+      const pass = viaMail(b.role) && a.admin && b.pin && Date.now() >= (a.tries.admin?.until || 0) && String(b.email || '').trim().toLowerCase() === a.admin.email ? await mail.check(a.admin.email, String(b.pin)) : null;
+      let news; const r = await change(() => { const x = login(req, b, pass); news = fresh; return x; }); a = await store.read(); await tell(news); if (r.wrong) throw new Err(401, r.wrong); return send(200, { dev: r.dev }, cookieFor(r.role, r.dev, secure)); }
     if (p === '/logout' && isPost) { const w = whoami(req); if (w) await change(() => { const d = a.devices[w.dev]; d.ok = false; delete d.sub; }); return send(200, {}, { 'Set-Cookie': `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}` }); }
     const w = whoami(req); if (!w) throw new Err(401, 'Please sign in'); const { role, dev } = w;
+    if (viaMail(role) && w.from + 999 < (await mail.since(a.admin.uid))) throw new Err(401, 'The password was changed. Please sign in again');
     if (p === '/here' && isPost) { let news; await change(() => { here(role, dev, b); news = fresh; }); a = await store.read(); await tell(news); return send(200, {}); }
     if (role !== 'admin' && Date.now() - a.devices[dev].at > LOCATE) throw new Err(428, 'Share your location to go on');
-    if (p === '/sync' && isPost) { if (Date.now() - s.at > (b.now ? 10e3 : SYNC_MS)) await sync(); return send(200, { at: s.at, changed: s.changed || s.at, error: syncError }); }
+    if (p === '/sync' && isPost) { if (sheetOn() && Date.now() - s.at > (b.now ? 10e3 : SYNC_MS)) await sync(); return send(200, { at: s.at, changed: s.changed || s.at, error: syncError }); }
     if (p.startsWith('/file/')) {
       const f = p.slice(6); if (!/^[wb]-[a-f0-9]{18}\.jpg$/.test(f)) throw new Err(404, 'Not found'); if (f[0] === 'w' && role === 'finance') throw new Err(403, 'Not allowed');
       const buf = await store.readFile(f); if (!buf) throw new Err(404, 'Not found');
@@ -394,5 +417,5 @@ async function handle(req, res, pathname, query) {
   } catch (e) { if (!(e instanceof HttpError)) console.error('[factory]', e); if (!res.headersSent) send(e.status || 500, { error: e instanceof HttpError ? e.message : 'Something went wrong. Please try again.' }); else res.end(); }
 }
 /** Look at the sheet even when nobody has the app open, so new orders are heard about. */
-async function tick() { a = await store.read(); await loadSheet(); if (Date.now() - s.at > SYNC_MS) await sync(); }
+async function tick() { if (!sheetOn()) return; a = await store.read(); await loadSheet(); if (Date.now() - s.at > SYNC_MS) await sync(); }
 module.exports = { handle, tick };
