@@ -1,8 +1,11 @@
 import { get, post } from '../api.js';
 import { html, raw, ic, inr, inrShort, fmt, date, ts, pill, mountTable, openModal, toast, options, statStrip, confirmBox, esc, todayStr } from '../ui.js';
 import { productArt } from '../art.js';
-import { can, masters, speciesColor, go, refreshBadges } from '../app.js';
+import { can, masters, speciesColor, go, refreshBadges, useFlow } from '../app.js';
 
+const ST = { 'Pending approval': 'To approve', 'On hold (credit)': 'With the MD', Approved: 'Ready to load', Dispatched: 'Sent' };
+export const orderPill = (s) => pill(ST[s] || s, { 'Pending approval': 'warn', 'On hold (credit)': 'warn' }[s] || 'neutral');
+const dayName = (d) => { const t = todayStr(), y = new Date(); y.setDate(y.getDate() - 1); const n = Math.round((new Date(t) - new Date(d)) / 864e5); return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : n < 7 ? new Date(`${d}T12:00`).toLocaleDateString('en-IN', { weekday: 'long' }) : date(d); };
 const STATUSES = ['Pending approval', 'On hold (credit)', 'Approved', 'Dispatched', 'Cancelled'];
 
 export async function render(el, { route }) {
@@ -11,16 +14,17 @@ export async function render(el, { route }) {
   const month = todayStr().slice(0, 7);
   const mRows = rows.filter((r) => r.date.startsWith(month) && r.status !== 'Cancelled');
   el.innerHTML = String(html`
-    <div class="page-head"><div><h1>Sales Orders</h1><div class="sub">Distributor orders in sheets, billed per square foot · stock and credit checked automatically</div></div>
+    <div class="page-head"><div><h1>Orders</h1><div class="sub">Stock and credit are checked while the order is typed</div></div>
       <div class="actions">${can('sales.edit') ? html`<button class="btn primary" id="newOrder">${ic('plus', 'sm')} New order</button>` : ''}</div></div>
-    ${statStrip([{ label: 'Awaiting approval', value: rows.filter((r) => r.status === 'Pending approval').length, unit: '', sub: 'Accounts to approve', icon: 'clock' }, { label: 'On credit hold', value: rows.filter((r) => r.status === 'On hold (credit)').length, unit: '', sub: 'Over credit limit — MD to decide', icon: 'alert', bad: rows.some((r) => r.status === 'On hold (credit)') }, { label: 'Ready to dispatch', value: rows.filter((r) => r.status === 'Approved').length, unit: '', sub: 'Approved orders', icon: 'truck' }, { label: 'Orders this month', value: mRows.reduce((a, r) => a + r.grandTotal, 0), unit: '₹', sub: `${mRows.length} orders incl. GST`, icon: 'cart' }])}
+    ${statStrip([{ label: 'To approve', value: rows.filter((r) => r.status === 'Pending approval').length, unit: '', icon: 'clock' }, { label: 'With the MD', value: rows.filter((r) => r.status === 'On hold (credit)').length, unit: '', sub: 'Over their credit limit', icon: 'alert', bad: rows.some((r) => r.status === 'On hold (credit)') }, { label: 'Ready to load', value: rows.filter((r) => r.status === 'Approved').length, unit: '', icon: 'truck' }, { label: 'Orders this month', value: mRows.reduce((a, r) => a + r.grandTotal, 0), unit: '₹', sub: `${mRows.length} orders, with GST`, icon: 'cart' }])}
     <div class="card mt" id="tbl"></div>`);
   if (can('sales.edit')) el.querySelector('#newOrder').onclick = () => newOrder();
   if (route.query.get('new') && can('sales.edit')) { history.replaceState(null, '', location.hash.replace(/([?&])new=[^&]*&?/, '$1').replace(/[?&]$/, '')); newOrder(); }
   mountTable(el.querySelector('#tbl'), {
     rows, exportName: 'sales-orders', onRow: (r) => go(`#/orders/${r.id}`), placeholder: 'Search order, distributor, city…',
     filterValue: route.query.get('status'),
-    filters: STATUSES.map((s) => ({ id: s, label: s, test: (r) => r.status === s })),
+    phone: { t: (r) => r.distributor, s: (r) => `${r.no}, ${fmt(r.sheets)} sheets`, v: (r) => inrShort(r.grandTotal), x: 'status', group: (r) => dayName(r.date) },
+    filters: STATUSES.map((s) => ({ id: s, label: ST[s] || s, test: (r) => r.status === s })),
     columns: [
       { key: 'no', label: 'Order', render: (r) => html`<b>${r.no}</b><div class="small muted">${date(r.date)}</div>` },
       { key: 'distributor', label: 'Distributor', render: (r) => html`<div style="font-weight:600">${r.distributor}</div><div class="small muted">${r.city}</div>` },
@@ -28,18 +32,19 @@ export async function render(el, { route }) {
       { key: 'subtotal', label: 'Taxable', num: true, render: (r) => inr(r.subtotal) },
       { key: 'grandTotal', label: 'Total incl. GST', num: true, render: (r) => html`<b>${inr(r.grandTotal)}</b>` },
       { key: 'createdBy', label: 'Taken by' },
-      { key: 'status', label: 'Status', render: (r) => pill(r.status) },
+      { key: 'status', label: 'Status', render: (r) => orderPill(r.status) },
     ],
   });
 }
 
 export async function newOrder(preDistributor) {
+  if (useFlow()) { go(`#/new-order${preDistributor ? `/${preDistributor}` : ''}`); return; }
   const [m, dists, stock] = await Promise.all([masters(), get('/api/distributors'), can('inventory.view') ? get('/api/inventory/stock') : Promise.resolve(null)]);
   const avail = Object.fromEntries((stock?.products || []).map((p) => [p.id, p.available]));
   const prods = m.products.filter((p) => p.active);
   const line = () => `<tr data-line><td data-label="Product"><select class="input sm" name="productId" aria-label="Product"><option value="">Choose product…</option>${prods.map((p) => `<option value="${p.id}">${esc(p.name)}${stock ? ` — ${fmt(Math.max(0, avail[p.id] ?? 0))} ${p.unit} avail.` : ''}</option>`).join('')}</select></td><td data-label="Sheets" style="width:100px"><input class="input sm" type="number" min="0" step="1" inputmode="numeric" name="qty" aria-label="Sheets"></td><td class="num small muted" data-label="Sq ft" data-sqft style="width:90px">—</td><td data-label="₹ per sq ft" style="width:110px"><input class="input sm" type="number" min="0" step="0.01" inputmode="decimal" name="rate" aria-label="Rate per sq ft"></td><td class="num" data-label="Amount" data-amt style="width:120px">—</td><td class="ln-x" style="width:40px"><button type="button" class="btn ghost sm" data-del aria-label="Remove">${String(ic('x', 'sm'))}</button></td></tr>`;
   openModal({
-    title: 'New sales order', wide: true, submit: 'Place order',
+    title: 'New order', wide: true, submit: 'Place order',
     body: html`<div class="form">
       <div class="f2"><div class="field"><label>Distributor</label><select class="input" name="distributorId" required>${options(dists.filter((d) => d.active), preDistributor || '', { placeholder: 'Choose distributor…', label: (d) => `${d.name} — ${d.city}` })}</select></div>
         <div class="field"><label>Note (optional)</label><input class="input" name="note" placeholder="Delivery instructions…"></div></div>
@@ -87,7 +92,7 @@ export async function newOrder(preDistributor) {
       if (!f.distributorId.value) throw new Error('Choose a distributor');
       if (!lines.length) throw new Error('Add at least one product');
       const o = await post('/api/sales/orders', { distributorId: f.distributorId.value, note: f.note.value, lines });
-      toast(o.creditHold ? `${o.no} placed — on credit hold for Finance approval` : `${o.no} placed — waiting for approval`, o.creditHold ? 'bad' : 'good');
+      toast(o.creditHold ? `${o.no} placed is over the credit limit, so the MD will decide` : `${o.no} placed. It is waiting for approval`, o.creditHold ? 'bad' : 'good');
       refreshBadges();
       go(`#/orders/${o.id}`);
     },
@@ -99,13 +104,13 @@ async function detail(el, id) {
   const d = o.distributor;
   const steps = [['Order placed', o.ts, o.createdByName], ['Approved', o.approvedAt, o.approvedByName], ['Dispatched', o.dispatch?.ts, o.dispatch ? `${o.dispatch.vehicle}` : null], ['Delivered', o.dispatch?.deliveredOn, null]];
   el.innerHTML = String(html`
-    <div class="crumbs"><a href="#/orders">Sales Orders</a>${ic('chevronRight', 'sm')}${o.no}</div>
-    <div class="page-head"><div><h1>${o.no} · ${d.name}</h1><div class="sub">${date(o.date)} · ${d.city}, ${d.state} · taken by ${o.createdByName}${o.note ? ` · ${o.note}` : ''}</div></div>
-      <div class="actions">${pill(o.status)}
+    <div class="crumbs"><a href="#/orders">Orders</a>${ic('chevronRight', 'sm')}${o.no}</div>
+    <div class="page-head"><div><h1>${d.name}</h1><div class="sub">${date(o.date)}, ${d.city}. Taken by ${o.createdByName}.${o.note ? ` ${o.note}.` : ''}</div></div>
+      <div class="actions">${orderPill(o.status)}
         ${o.canApprove ? html`<button class="btn primary" id="approve">${ic('check', 'sm')} Approve</button>` : ''}
         ${o.canCancel ? html`<button class="btn danger" id="cancel">${ic('x', 'sm')} Cancel</button>` : ''}
         ${o.invoice && can(['finance.view', 'sales.view']) ? html`<a class="btn" href="#/invoice/${encodeURIComponent(o.invoice.id)}">${ic('file', 'sm')} Invoice ${o.invoice.no}</a>` : ''}</div></div>
-    ${o.status === 'On hold (credit)' ? html`<div class="notice bad" style="margin-bottom:16px">${ic('alert', 'sm')}<span>This order exceeds ${d.name}'s credit limit. It is waiting in <a href="#/approvals">Approvals</a> for the MD.</span></div>` : ''}
+    ${o.status === 'On hold (credit)' ? html`<div class="notice bad" style="margin-bottom:16px">${ic('alert', 'sm')}<span>This order takes ${d.name} over the credit limit. It is waiting with the MD in <a href="#/approvals">Decisions</a>.</span></div>` : ''}
     <div class="grid g-main">
       <div class="card"><div class="card-h"><h3>Items</h3></div><div class="table-wrap"><table class="t"><thead><tr><th>Product</th><th class="num">Sheets</th><th class="num">Sq ft</th><th class="num">₹ / sq ft</th><th class="num">Taxable</th><th class="num">GST</th><th class="num">Total</th></tr></thead><tbody>
         ${o.lines.map((l) => { const p = m.products.find((x) => x.id === l.productId) || {}; return html`<tr><td><span class="cell-main"><span class="thumb">${raw(productArt(p, speciesColor(p.species)))}</span><span><div class="n">${l.name}</div><div class="s">HSN ${l.hsn}</div></span></span></td><td class="num">${fmt(l.qty)}${l.unit === 'Sheet' ? '' : ` ${l.unit}`}</td><td class="num">${l.sqft ? fmt(l.sqft) : '—'}</td><td class="num">${inr(l.rate, 2)}</td><td class="num">${inr(l.amount)}</td><td class="num">${l.gst}%</td><td class="num">${inr(l.amount * (1 + l.gst / 100))}</td></tr>`; })}
@@ -119,7 +124,7 @@ async function detail(el, id) {
       </div>
     </div>`);
   const ap = el.querySelector('#approve');
-  if (ap) ap.onclick = async () => { try { await post(`/api/sales/orders/${encodeURIComponent(o.id)}/approve`); toast(`${o.no} approved — ready for dispatch`); refreshBadges(); detail(el, id); } catch (e) { toast(e.message, 'bad'); } };
+  if (ap) ap.onclick = async () => { try { await post(`/api/sales/orders/${encodeURIComponent(o.id)}/approve`); toast(`${o.no} approved, ready to load`); refreshBadges(); detail(el, id); } catch (e) { toast(e.message, 'bad'); } };
   const cn = el.querySelector('#cancel');
   if (cn) cn.onclick = async () => { if (!(await confirmBox('Cancel this order?', `${o.no} for ${d.name} will be cancelled and its stock released.`, { submit: 'Cancel order', danger: true }))) return; try { await post(`/api/sales/orders/${encodeURIComponent(o.id)}/cancel`, { reason: 'Cancelled by sales' }); toast(`${o.no} cancelled`); refreshBadges(); detail(el, id); } catch (e) { toast(e.message, 'bad'); } };
 }

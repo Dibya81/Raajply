@@ -8,12 +8,12 @@ const KIND = { New: 'warn', Contacted: 'info', Converted: 'good', 'Not intereste
 export async function render(el, { route }) {
   const rows = await get('/api/enquiries');
   el.innerHTML = String(html`
-    <div class="page-head"><div><h1>Website enquiries</h1><div class="sub">People who asked to become a distributor on the company website</div></div>
+    <div class="page-head"><div><h1>Enquiries</h1><div class="sub">People who asked to become a distributor on the company website</div></div>
       <div class="actions"><a class="btn" href="/" target="_blank" rel="noopener">${ic('arrowRight', 'sm')} Open website</a></div></div>
-    ${statStrip([{ label: 'New — call them', value: rows.filter((r) => r.status === 'New').length, unit: '', icon: 'bell', bad: rows.some((r) => r.status === 'New') }, { label: 'Contacted', value: rows.filter((r) => r.status === 'Contacted').length, unit: '', icon: 'phone' }, { label: 'Became distributors', value: rows.filter((r) => r.status === 'Converted').length, unit: '', icon: 'checkCircle', good: true }, { label: 'All enquiries', value: rows.length, unit: '', icon: 'send' }])}
+    ${statStrip([{ label: 'New, call them', value: rows.filter((r) => r.status === 'New').length, unit: '', icon: 'bell', bad: rows.some((r) => r.status === 'New') }, { label: 'Contacted', value: rows.filter((r) => r.status === 'Contacted').length, unit: '', icon: 'phone' }, { label: 'Became distributors', value: rows.filter((r) => r.status === 'Converted').length, unit: '', icon: 'checkCircle', good: true }, { label: 'All enquiries', value: rows.length, unit: '', icon: 'send' }])}
     <div class="card mt" id="tbl"></div>`);
   mountTable(el.querySelector('#tbl'), {
-    rows, exportName: 'enquiries', placeholder: 'Search name, business, city…', filterValue: route.query.get('status'),
+    rows, phone: { t: (r) => r.business, s: (r) => `${r.name}, ${r.city}`, v: (r) => ts(r.ts).split(',')[0], x: (r) => (r.status === 'New' ? pill('New', 'warn') : r.status), hide: ['id', 'business'] }, exportName: 'enquiries', placeholder: 'Search name, business, city…', filterValue: route.query.get('status'),
     filters: STATUS.map((s) => ({ id: s, label: s, test: (r) => r.status === s })),
     empty: 'No enquiries yet. They appear here as soon as someone fills the website form.',
     columns: [

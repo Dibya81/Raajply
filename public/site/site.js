@@ -77,11 +77,31 @@ function updateHeader(y) {
   // active nav link
   let cur = '';
   for (const id of ['process', 'products', 'story', 'responsible', 'contact']) { const el = document.getElementById(id); if (el && el.getBoundingClientRect().top < innerHeight * 0.4) cur = id; }
-  $$('.hdr-nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === `#${cur}`));
+  $$('.hdr-nav a, .mnav nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === `#${cur}`));
+  movePill();
+  $('#hdrLine').style.transform = `scaleX(${clamp(y / Math.max(1, document.documentElement.scrollHeight - innerHeight))})`;
+  document.body.classList.toggle('past-hero', y > innerHeight * 0.75 && cur !== 'contact'); // WhatsApp must not cover the hero buttons
 }
 const burger = $('#burger'), mnav = $('#mnav');
-function closeMenu() { mnav.classList.remove('open'); burger.setAttribute('aria-expanded', 'false'); }
-burger.addEventListener('click', () => { const open = !mnav.classList.contains('open'); mnav.classList.toggle('open', open); burger.setAttribute('aria-expanded', String(open)); hdr.classList.remove('hide'); sfx(open ? 'open' : 'close', false, SOUND_DEFAULT); });
+function setMenu(open) {
+  mnav.classList.toggle('open', open); mnav.inert = !open;
+  burger.setAttribute('aria-expanded', String(open)); burger.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+  document.documentElement.classList.toggle('menu-open', open);
+}
+function closeMenu() { setMenu(false); }
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && mnav.classList.contains('open')) { closeMenu(); burger.focus(); } });
+matchMedia('(min-width: 1081px)').addEventListener('change', closeMenu);
+// The pill behind the menu slides to the section on screen, or to the link under the mouse
+const navEl = $('#hdrNav'), navPill = $('.nav-pill', navEl);
+let navHover = null;
+function movePill() {
+  const a = navHover || $('a.on', navEl);
+  navPill.style.opacity = a ? 1 : 0;
+  if (a) navPill.style.transform = `translateX(${a.offsetLeft}px) scaleX(${a.offsetWidth / 100})`;
+}
+$$('a', navEl).forEach((a) => { a.addEventListener('pointerenter', () => { navHover = a; movePill(); }); });
+navEl.addEventListener('pointerleave', () => { navHover = null; movePill(); });
+burger.addEventListener('click', () => { const open = !mnav.classList.contains('open'); setMenu(open); hdr.classList.remove('hide'); sfx(open ? 'open' : 'close', false, SOUND_DEFAULT); });
 
 /* ------------------------------------------------------------------ */
 /* Reveal on scroll + count-up + rings                                 */
@@ -120,15 +140,16 @@ const io = new IntersectionObserver((entries) => {
 /* the forest fades in and the camera flies through the ring so the    */
 /* visitor stands inside it. Drag / tap to turn; scrolling flies out.  */
 /* ------------------------------------------------------------------ */
+// Ring cards: wood photos labelled only with facts from the Raajply catalogue
 const WOODS = [
-  ['teak', 'Teak', 'Tectona grandis', 'India · Myanmar'], ['pine', 'Pine', 'Pinus spp.', 'Canada · USA'], ['oak', 'White Oak', 'Quercus alba', 'USA · Europe'],
-  ['walnut', 'Walnut', 'Juglans nigra', 'USA'], ['mahogany', 'Mahogany', 'Swietenia macrophylla', 'Central America'], ['gurjan', 'Gurjan', 'Dipterocarpus spp.', 'South-East Asia'],
-  ['rosewood', 'Rosewood', 'Dalbergia latifolia', 'India'], ['maple', 'Maple', 'Acer saccharum', 'Canada'], ['wenge', 'Wenge', 'Millettia laurentii', 'Congo'],
-  ['okoume', 'Okoumé', 'Aucoumea klaineana', 'Gabon'], ['bamboo', 'Bamboo', 'Bambusa spp.', 'Asia'], ['cherry', 'Cherry', 'Prunus serotina', 'USA'],
-  ['birch', 'Birch', 'Betula pendula', 'Finland · Russia'], ['sal', 'Sal', 'Shorea robusta', 'India'], ['ash', 'Ash', 'Fraxinus excelsior', 'Europe'],
-  ['sapele', 'Sapele', 'Entandrophragma cylindricum', 'West Africa'], ['poplar', 'Poplar', 'Populus deltoides', 'India · USA'], ['cedar', 'Cedar', 'Cedrus deodara', 'Himalaya'],
-  ['eucalyptus', 'Eucalyptus', 'Eucalyptus spp.', 'India · Australia'], ['beech', 'Beech', 'Fagus sylvatica', 'Europe'], ['charred', 'Charred Cedar', 'Shou sugi ban', 'Japan'],
-  ['silveroak', 'Silver Oak', 'Grevillea robusta', 'Karnataka'],
+  ['teak', 'Premium', 'MR plywood · 20 yrs'], ['walnut', 'Imperial', 'BWR plywood · 25 yrs'], ['mahogany', 'Luxe Marine', 'BWP marine · 30 yrs'],
+  ['wenge', 'Luxe Plus', 'BWP block board · 30 yrs'], ['oak', 'Essential', 'MR ply & board · 10 yrs'], ['cherry', 'Passa Club', 'Flush doors'],
+  ['gurjan', 'Gurjan', 'Face veneer · Myanmar'], ['pine', 'Pine', 'Canada · US · Europe'], ['sal', 'Neemwood', 'Core inside'],
+  ['eucalyptus', 'Eucalyptus', 'Core veneer'], ['rosewood', 'IS 303', 'MR · BWR · BWP'], ['sapele', 'IS 710', 'Marine plywood'],
+  ['beech', 'IS 1659', 'Block boards'], ['poplar', 'IS 2202', 'Flush doors'], ['ash', 'ISO 9001', 'Certified company'],
+  ['bamboo', 'IGBC', 'Certified'], ['maple', 'Calibrated', 'Both sides'], ['charred', 'Termite proof', 'And borer proof'],
+  ['okoume', 'Smooth', 'And even surface'], ['cedar', 'Glue line', 'Protection'], ['birch', 'Eco friendly', 'Every sheet'],
+  ['silveroak', 'Waterproof', '100% · Passa Club'],
 ];
 const RG = { N: WOODS.length, R: 800, P: 1000, cw: 200, ch: 266, rot: 0, vel: 0, target: null, count: 0, loadFrac: 0, t0: 0, zoomAt: 0, zoomMs: 2300, ready: false, front: -1, drag: null, last: 0, fast: false };
 const D2R = Math.PI / 180;
@@ -147,7 +168,7 @@ function ringLayout() {
 }
 function initRing() {
   const cam = $('#rhCam'); if (!cam) return;
-  cam.innerHTML = WOODS.map(([k, n, bot, org], i) => `<div class="rh-card" data-i="${i}"><div class="b"><img src="/img/woods/wood-${k}.jpg" alt=""></div><div class="f"><img src="/img/woods/wood-${k}.jpg" alt="${n} wood"><span class="gl"></span><span class="cap"><b>${n}</b></span></div></div>`).join('');
+  cam.innerHTML = WOODS.map(([k, n, sub], i) => `<div class="rh-card" data-i="${i}"><div class="b"><img src="/img/woods/wood-${k}.jpg" alt=""></div><div class="f"><img src="/img/woods/wood-${k}.jpg" alt=""><span class="gl"></span><span class="cap"><b>${n}</b><small>${sub}</small></span></div></div>`).join('');
   RG.cards = $$('.rh-card', cam).map((el, i) => ({ el, a: (i * 360) / RG.N, appear: null }));
   ringLayout();
   addEventListener('resize', ringLayout);
@@ -240,7 +261,7 @@ function ringFrame(now) {
     if (RG.front >= 0) RG.cards[RG.front].el.classList.remove('on');
     RG.cards[bi].el.classList.add('on');
     RG.front = bi;
-    const [, n, bot, org] = WOODS[bi]; const lab = $('#rhLabel');
+    const [, n] = WOODS[bi]; const lab = $('#rhLabel');
     lab.classList.add('swap');
     setTimeout(() => { $('#rlNum').textContent = `${String(bi + 1).padStart(2, '0')} / ${RG.N}`; $('#rlName').textContent = n; lab.classList.remove('swap'); }, 180);
   }
@@ -252,10 +273,9 @@ function ringFrame(now) {
 /* Species marquee — speed reacts to scroll velocity                   */
 /* ------------------------------------------------------------------ */
 const SPECIES = [
-  { id: 'MR', name: 'Commercial MR', bot: 'interiors & furniture', color: '#d9b77e' }, { id: 'BWR', name: 'BWR', bot: 'kitchens & wet areas', color: '#c49a6c' },
-  { id: 'BWP', name: 'BWP Marine', bot: 'boiling-water-proof', color: '#a87a4c' }, { id: 'TK', name: 'Teak decorative', bot: 'farm-grown teak face', color: '#9a6436' },
-  { id: 'SH', name: 'Shuttering', bot: 'film-faced, for concrete', color: '#5b4a3a' }, { id: 'BB', name: 'Block board', bot: 'doors & shelves', color: '#e2cda4' },
-  { id: 'PINE', name: 'Pine', bot: 'Canada · Vietnam · USA', color: '#e0c38f' }, { id: 'TEAK', name: 'Teak', bot: 'Karnataka farmers', color: '#8a5a30' },
+  { id: 'PR', name: 'Premium', bot: 'MR plywood & blockboard', color: '#d9b77e' }, { id: 'IM', name: 'Imperial', bot: 'BWR plywood', color: '#c49a6c' },
+  { id: 'LM', name: 'Luxe Marine', bot: 'BWP marine plywood', color: '#a87a4c' }, { id: 'LP', name: 'Luxe Plus', bot: 'BWP block board', color: '#8a5a30' },
+  { id: 'ES', name: 'Essential', bot: 'MR plywood & blockboard', color: '#e2cda4' }, { id: 'PC', name: 'Passa Club', bot: 'BWP flush doors', color: '#5b4a3a' },
 ];
 const mq = { x: 0, v: 0, w: 1 };
 function initMarquee() {
@@ -269,11 +289,11 @@ function initMarquee() {
 /* Process story — scenes drawn in SVG                                  */
 /* ------------------------------------------------------------------ */
 const STEPS = [
-  { t: 'Logs from farms & abroad', s: 'Teak and pine', p: 'Teak from local farmers; pine from Canada, Vietnam and the USA.', l: ['Cutting permit for every farm load', 'Bill of entry for every container', 'Fair, posted rates per CFT'], badge: ['3', 'countries we import from'] },
-  { t: 'Measured & numbered', s: 'Our Magadi log yard', p: 'Girth × length in CFT — and a number on every log.', l: ['Volume by the Hoppus rule', 'Printed number tag on every log', 'Oldest logs peeled first'], badge: ['12.0', 'CFT · 48″ × 12 ft'] },
-  { t: 'Peeled into veneer', s: 'Rotary peeling lathe', p: 'A sharp knife turns each log into thin veneer.', l: ['Recovery measured for every batch', 'Knife checked every shift', 'Peeler cores sold, not burnt'], badge: ['75%', 'of each log becomes veneer'] },
-  { t: 'Glued, pressed & finished', s: 'Hot press & finishing line', p: 'Glued cross-grain, hot-pressed, trimmed and sanded.', l: ['Glue used is recorded per batch', 'Sheets counted every day', 'Godown stock checked twice a week'], badge: ['280', 'sheets a day'] },
-  { t: 'Delivered in our trucks', s: 'Across Karnataka', p: 'Our own trucks, with GST invoice and e-way bill.', l: ['Mixed loads in one truck', 'GST e-invoice & e-way bill', 'Delivery confirmed on arrival'], badge: ['3', 'own trucks'] },
+  { t: 'Imported timber', s: 'Gurjan & pine', p: 'Gurjan veneer from Myanmar and Indonesia; fresh pinewood from Canada, US, South America and Europe.', l: [], badge: ['2007', 'Gurjan imports began'] },
+  { t: 'Core veneer, made in-house', s: 'Our own Sri Jaylaxmi Sawmill', p: 'We peel our own core veneer — full control over quality, thickness and consistency.', l: [], badge: ['2001', 'peeling started'] },
+  { t: 'Assembled on our new line', s: 'Plywood assembling line', p: 'Installed for more accuracy and durability.', l: [], badge: ['2025', 'assembling line'] },
+  { t: 'Calibrated both sides', s: 'Double-sided calibrate machine', p: 'Even thickness, smooth and even surface.', l: [], badge: ['2026', 'new calibrator'] },
+  { t: 'Tested to ISI standards', s: 'BIS licensed', p: 'IS 303, IS 710, IS 1659 and IS 2202.', l: [], badge: ['ISI', 'approved'] },
 ];
 const PH = (id, w) => `/img/photos/${id}${w <= 900 ? '-900' : ''}.jpg`;
 const SCENES = ["1571035089306-e40c9289fe78", "1699654042069-10ffbfe12f01", "1700973408133-b45276ec8feb", "1690768162439-7ca7a1813038", "1745209981800-a12d7d352b63"];
@@ -309,22 +329,22 @@ function setStep(n) {
 /* ------------------------------------------------------------------ */
 /* Products                                                            */
 /* ------------------------------------------------------------------ */
-const PIMG = ["1690768162439-7ca7a1813038", "1702195789139-4897ff9b0083", "1681752972950-6229ca099fbc", "1667689815944-9f72c0f59e74", "1704742950992-9815a104820c", "1700973408133-b45276ec8feb"];
-// No prices on the website — the rate list is shared with distributors directly.
+const PIMG = ["1690768162439-7ca7a1813038", "1702195789139-4897ff9b0083", "1700973408133-b45276ec8feb", "1681752972950-6229ca099fbc", "1667689815944-9f72c0f59e74", "1704742950992-9815a104820c"];
+// From the Raajply product catalogue. No prices on the website.
 const PRODUCTS = [
-  { f: 'interior', tag: 'Best seller', name: 'Commercial MR plywood', meta: 'IS 303 · pine core · 4–18 mm', spec: [['Thickness', '4, 6, 9, 12, 18 mm'], ['Sizes', '8×4 ft, 7×4 ft'], ['Glue', 'Urea formaldehyde (MR)'], ['Best for', 'Wardrobes, furniture, interiors']] },
-  { f: 'water', tag: 'IS 303 BWR', name: 'BWR plywood', meta: 'Boiling-water-resistant · 12 & 18 mm', spec: [['Thickness', '12, 18 mm'], ['Size', '8×4 ft'], ['Glue', 'Phenol-fortified'], ['Best for', 'Kitchens, utility areas']] },
-  { f: 'water', tag: 'IS 710', name: 'BWP marine plywood', meta: 'Boiling-water-proof · 12–19 mm', spec: [['Thickness', '12, 18, 19 mm'], ['Glue', 'Phenol formaldehyde'], ['Test', '72-hour boiling water'], ['Best for', 'Bathrooms, kitchens, coastal homes']] },
-  { f: 'special', tag: 'Farm-grown teak', name: 'Teak decorative plywood', meta: 'Real teak face · 4 & 6 mm', spec: [['Thickness', '4, 6 mm'], ['Face', 'Sliced teak veneer'], ['Finish', 'Sanded, ready to polish'], ['Best for', 'Doors, panelling, furniture']] },
-  { f: 'special', tag: 'For builders', name: 'Shuttering plywood', meta: 'Film-faced · 12 & 18 mm', spec: [['Thickness', '12, 18 mm'], ['Face', 'Phenolic film, both sides'], ['Re-use', 'Many pours with care'], ['Best for', 'Concrete formwork']] },
-  { f: 'interior', tag: 'Lightweight', name: 'Block board', meta: 'Solid core · 19 mm', spec: [['Thickness', '19 mm'], ['Core', 'Seasoned softwood battens'], ['Size', '8×4 ft'], ['Best for', 'Doors, shelves, tables']] },
+  { f: 'ply block', tag: '20 yrs warranty', name: 'Premium', meta: 'MR plywood IS:303 · MR blockboard IS:1659', spec: [['Plywood', '3, 6, 8, 12, 16, 18, 25 mm'], ['Block board', '16, 19, 25, 30 mm'], ['Core', 'Neemwood · pine / neem'], ['Sizes', '8 × 4, 7 × 4']] },
+  { f: 'ply', tag: '25 yrs warranty', name: 'Imperial', meta: 'BWR grade plywood · IS:303', spec: [['Thickness', '6, 9, 12, 16, 19 mm'], ['Core', 'Neemwood & eucalyptus'], ['Sizes', '8 × 4, 7 × 4'], ['Standard', 'IS 303']] },
+  { f: 'ply', tag: '30 yrs warranty', name: 'Luxe Marine', meta: 'BWP marine plywood · IS:710', spec: [['Thickness', '6, 9, 12, 16, 19 mm'], ['Core', 'Gurjan & eucalyptus'], ['Sizes', '8 × 4, 7 × 4'], ['Standard', 'IS 710']] },
+  { f: 'block', tag: '30 yrs warranty', name: 'Luxe Plus', meta: 'BWP grade block board · IS:1659', spec: [['Thickness', '16, 19, 25, 30 mm'], ['Core', '100% pine · neemwood'], ['Sizes', '8 × 4, 7 × 4'], ['Standard', 'IS 1659']] },
+  { f: 'ply block', tag: '10 yrs warranty', name: 'Essential', meta: 'MR plywood IS:303 · MR blockboard IS:1659', spec: [['Plywood', '6, 8, 12, 16, 18 mm'], ['Block board', '19, 25, 30 mm'], ['Core', 'Neemwood · 100% neem'], ['Sizes', '8 × 4, 7 × 4']] },
+  { f: 'door', tag: '100% waterproof', name: 'Passa Club', meta: 'BWP grade flush door · IS:2202', spec: [['Thickness', '30, 32, 35 mm'], ['Sizes', '81×26 to 96×48 in'], ['Build', 'Pine rail & batten, neem core'], ['Custom', 'On demand']] },
 ];
 function initProducts() {
   const grid = $('#pgrid');
   grid.innerHTML = PRODUCTS.map((p, i) => `<article class="pcard" data-f="${p.f}" data-reveal style="--d:${(i % 3) * 0.08}s" tabindex="0" aria-label="${p.name}">
     <div class="pimg"><span class="tag">${p.tag}</span><img src="${PH(PIMG[i], 900)}" srcset="${PH(PIMG[i], 900)} 900w, ${PH(PIMG[i], 1800)} 1800w" sizes="(max-width:700px) 92vw, 30vw" alt="${p.name}" loading="lazy" decoding="async"></div>
     <div class="pbody"><h3>${p.name}</h3><div class="pmeta">${p.meta}</div>
-      <div class="pspec"><div><dl>${p.spec.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}<dt>Rates</dt><dd>On request for distributors</dd></dl></div></div>
+      <div class="pspec"><div><dl>${p.spec.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></div></div>
       <span class="pmore">Specifications <i>+</i></span></div></article>`).join('');
   $$('.pcard', grid).forEach((c) => {
     c.addEventListener('click', () => { if (!finePointer) { c.classList.toggle('open'); sfx('tap', false, SOUND_DEFAULT); } });
@@ -344,7 +364,7 @@ function initProducts() {
     $$('#filters button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); });
     const f = b.dataset.f;
     $$('.pcard', grid).forEach((c) => {
-      const show = f === 'all' || c.dataset.f === f;
+      const show = f === 'all' || c.dataset.f.split(' ').includes(f);
       if (show && c.classList.contains('hide')) { c.classList.remove('hide'); c.animate([{ opacity: 0, transform: 'translateY(16px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 500, easing: 'cubic-bezier(.16,1,.3,1)' }); } else if (!show) c.classList.add('hide');
     });
     sfx('tap', false, SOUND_DEFAULT);
@@ -401,7 +421,7 @@ function frame(t) {
     }
     // timeline: vertical scroll → horizontal track
     const tl = $('#story');
-    if (tl && desktop() && !tl.classList.contains('deck')) {
+    if (tl && desktop()) {
       const p = pinProgress(tl); const track = $('#tlTrack');
       const max = track.scrollWidth - innerWidth;
       track.style.transform = `translate3d(${-max * ease(p)}px,0,0)`;
@@ -468,123 +488,3 @@ $$('[data-reveal]').forEach((el) => io.observe(el));
 $('#yr').textContent = new Date().getFullYear();
 addEventListener('resize', () => { mq.w = $('#mqTrack').scrollWidth / 3; });
 requestAnimationFrame(frame);
-
-// The one-click role menu belongs to the demo; on the live system staff sign in with their email
-if ($('.staff-pop')) fetch('/api/public/config').then((r) => r.json()).then((c) => { if (c.signIn === 'firebase') { $('.staff-pop').remove(); $('.staff-btn').removeAttribute('aria-haspopup'); } }).catch(() => {});
-
-// Staff login pill: light follows the pointer
-(() => {
-  const b = document.querySelector('.staff-btn');
-  if (!b) return;
-  b.addEventListener('pointermove', (e) => { const r = b.getBoundingClientRect(); b.style.setProperty('--x', `${e.clientX - r.left}px`); b.style.setProperty('--y', `${e.clientY - r.top}px`); });
-})();
-
-/* ------------------------------------------------------------------ */
-/* Our story — scroll deck: each year flies in from bottom-right and   */
-/* lands on the pile. Motion is spring-smoothed; the top card leans    */
-/* with scroll speed, catches light under the pointer, and can be      */
-/* swiped/dragged away to move to the next (or previous) year.         */
-/* ------------------------------------------------------------------ */
-(function initDeck() {
-  const sec = $('#story');
-  if (!sec || !sec.classList.contains('deck')) return;
-  const track = $('#tlTrack');
-  const cards = $$('.tl-card', sec);
-  const N = cards.length;
-  if (reduce) { sec.classList.add('deck-static'); return; }
-  sec.style.setProperty('--n', N);
-  const rest = cards.map((_, i) => (i % 2 ? 1 : -1) * (0.8 + ((i * 7) % 3) * 0.5));
-  const backOut = (t) => { const c1 = 1.25, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
-  const SPAN = (N - 1) * 1.04;
-  let visible = false, raf = 0, cur = -1, top = 0;
-  let pS = 0, lean = 0;                                  // smoothed progress and scroll-speed lean
-  let gx = 50, gy = 30, tx = 0, ty = 0;                  // glare + tilt from pointer
-  const drag = { on: false, id: null, x0: 0, y0: 0, dx: 0, dy: 0, back: 0 };
-
-  const target = () => { const r = sec.getBoundingClientRect(); return clamp(-r.top / Math.max(1, r.height - innerHeight)); };
-  function goTo(idx) {
-    idx = Math.max(0, Math.min(N - 1, idx));
-    const r = sec.getBoundingClientRect(); const topY = r.top + scrollY; const travel = sec.offsetHeight - innerHeight;
-    const y = topY + (idx / SPAN) * travel + 2;
-    if (typeof scrollToY === 'function') scrollToY(y); else scrollTo({ top: y, behavior: 'smooth' });
-  }
-  function draw() {
-    raf = 0;
-    const p = target();
-    const prev = pS;
-    pS += (p - pS) * 0.14;
-    if (Math.abs(p - pS) < 0.0004) pS = p;
-    lean += (clamp((pS - prev) * 900, -10, 10) - lean) * 0.2;
-    drag.back *= 0.82;                                   // spring back after an incomplete drag
-    const f = pS * SPAN;
-    const vw = innerWidth, vh = innerHeight;
-    let landed = 0;
-    cards.forEach((c, i) => { if (backOut(i === 0 ? 1 : clamp(f - (i - 1))) > 0.85) landed = i; });
-    top = landed;
-    cards.forEach((c, i) => {
-      const e = i === 0 ? 1 : clamp(f - (i - 1));
-      const d = clamp(f - i, 0, 5);
-      const k = backOut(e);
-      const isTop = i === landed;
-      let x = (1 - k) * vw * 0.75, y = (1 - k) * vh * 0.85;
-      let rot = lerp(14, rest[i], k) - d * 1.6;
-      const sc = lerp(0.84, 1, ease(e)) * (1 - d * 0.05);
-      y += -d * (vw < 640 ? 14 : 20);
-      let extra = '';
-      if (isTop) {
-        const dx = drag.on ? drag.dx : drag.back;
-        x += dx; rot += dx * 0.04;
-        extra = `rotateX(${(-ty * 5 + lean).toFixed(2)}deg) rotateY(${(tx * 7).toFixed(2)}deg)`;
-        c.style.setProperty('--gx', `${gx}%`); c.style.setProperty('--gy', `${gy}%`);
-      }
-      c.style.transform = `translate(-50%, -50%) translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${rot.toFixed(2)}deg) scale(${sc.toFixed(4)}) ${extra}`;
-      c.style.opacity = String(e <= 0 ? 0 : d > 3.2 ? clamp(4.2 - d) : 1);
-      c.style.zIndex = String(i + 1);
-      c.style.filter = d > 0.02 ? `brightness(${(1 - Math.min(d, 3) * 0.13).toFixed(3)})` : '';
-      c.style.setProperty('--img', (lerp(1.25, 1, ease(e)) + (isTop ? lean * -0.004 : 0)).toFixed(4));
-      c.style.setProperty('--shine', `${lerp(-60, 160, clamp((e - 0.55) / 0.45)).toFixed(1)}%`);
-      c.classList.toggle('top', isTop);
-    });
-    if (landed !== cur) { if (cur !== -1 && p > 0 && p < 1) sfx('tap', false, SOUND_DEFAULT); cur = landed; }
-    const moving = Math.abs(p - pS) > 0.0004 || Math.abs(lean) > 0.02 || Math.abs(drag.back) > 0.5 || drag.on;
-    if (visible || moving) raf = requestAnimationFrame(draw);
-  }
-  const kick = () => { if (!raf) raf = requestAnimationFrame(draw); };
-  new IntersectionObserver(([en]) => { visible = en.isIntersecting; if (visible) kick(); }, { rootMargin: '200px 0px' }).observe(sec);
-  addEventListener('scroll', kick, { passive: true });
-
-  // Light + tilt follow the pointer over the top card
-  sec.addEventListener('pointermove', (e) => {
-    tx = (e.clientX / innerWidth) * 2 - 1; ty = (e.clientY / innerHeight) * 2 - 1;
-    const r = cards[top].getBoundingClientRect();
-    gx = clamp((e.clientX - r.left) / r.width, 0, 1) * 100; gy = clamp((e.clientY - r.top) / r.height, 0, 1) * 100;
-    if (drag.on && e.pointerId === drag.id) { drag.dx = e.clientX - drag.x0; drag.dy = e.clientY - drag.y0; }
-    kick();
-  }, { passive: true });
-  sec.addEventListener('pointerleave', () => { tx = 0; ty = 0; kick(); });
-
-  // Swipe / drag the top card sideways: left = next year, right = previous year
-  track.addEventListener('pointerdown', (e) => {
-    if (!e.target.closest('.tl-card.top')) return;
-    drag.on = true; drag.id = e.pointerId; drag.x0 = e.clientX; drag.y0 = e.clientY; drag.dx = 0; drag.dy = 0;
-    track.setPointerCapture?.(e.pointerId); sec.classList.add('dragging'); kick();
-  });
-  const end = (e) => {
-    if (!drag.on || (e && e.pointerId !== drag.id)) return;
-    drag.on = false; sec.classList.remove('dragging');
-    const dx = drag.dx, moved = Math.abs(dx) > 8 || Math.abs(drag.dy) > 8;
-    if (dx < -70) { sfx('whoosh', false, SOUND_DEFAULT); goTo(top + 1); drag.back = dx * 0.4; }
-    else if (dx > 70) { sfx('whoosh', false, SOUND_DEFAULT); goTo(top - 1); drag.back = dx * 0.4; }
-    else { drag.back = dx; if (!moved) goTo(top + 1); }     // a plain tap also moves on
-    kick();
-  };
-  track.addEventListener('pointerup', end);
-  track.addEventListener('pointercancel', end);
-  // Keyboard: arrows move through the years when the section is on screen
-  addEventListener('keydown', (e) => {
-    if (!visible || /input|textarea|select/i.test(document.activeElement?.tagName || '')) return;
-    const r = sec.getBoundingClientRect(); if (r.top > 0 || r.bottom < innerHeight) return;
-    if (e.key === 'ArrowRight') { e.preventDefault(); goTo(top + 1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); goTo(top - 1); }
-  });
-  draw();
-})();

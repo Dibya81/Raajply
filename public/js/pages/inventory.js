@@ -1,7 +1,7 @@
 import { get, post } from '../api.js';
 import { html, raw, ic, inr, inrShort, fmt, date, ts, pill, tabs, mountTable, openModal, toast, options, statStrip } from '../ui.js';
 import { productArt, logArt } from '../art.js';
-import { can, masters, speciesColor, refreshBadges, rerender } from '../app.js';
+import { can, masters, speciesColor, refreshBadges, rerender, useFlow, go } from '../app.js';
 
 const TYPE = { OPENING: ['Opening stock', 'neutral'], GRN: ['Logs arrived', 'good'], ISSUE: ['Sent for peeling', 'warn'], PROD_OUT: ['Sheets made', 'good'], BYPRODUCT: ['Cores & waste', 'neutral'], DISPATCH: ['Dispatch', 'info'], TRANSFER_OUT: ['Transfer out', 'neutral'], TRANSFER_IN: ['Transfer in', 'neutral'], ADJUST: ['Adjustment', 'bad'] };
 
@@ -11,17 +11,17 @@ export async function render(el, { route }) {
   const godowns = st.locations.filter((l) => l.kind === 'Godown');
   const cats = [...new Set(st.products.map((p) => p.category))];
   el.innerHTML = String(html`
-    <div class="page-head"><div><h1>Plywood stock</h1><div class="sub">Sheets in the godown, live — every sheet made, sold or corrected is a recorded entry</div></div>
-      <div class="actions">${can('inventory.edit') ? html`<button class="btn" id="adj">${ic('scale', 'sm')} Damaged / correction</button><button class="btn primary" id="cnt">${ic('boxes', 'sm')} Count stock now</button>` : ''}</div></div>
+    <div class="page-head"><div><h1>Plywood stock</h1><div class="sub">Every sheet made, sold or corrected is recorded</div></div>
+      <div class="actions">${can('inventory.edit') ? html`<button class="btn" id="adj">${ic('scale', 'sm')} Damaged</button><button class="btn primary" id="cnt">${ic('boxes', 'sm')} Count stock</button>` : ''}</div></div>
     ${statStrip([{ label: 'Sheets in godown', value: st.products.filter((p) => p.unit === 'Sheet').reduce((a, p) => a + p.total, 0), unit: 'sheets', sub: `${fmt(st.products.reduce((a, p) => a + (p.sqftPerSheet ? p.total * p.sqftPerSheet : 0), 0))} sq ft · ${inrShort(st.totals.value)} at list price`, icon: 'boxes' }, { label: 'Logs in yard', value: st.logs.reduce((a, b) => a + b.cft, 0), unit: 'CFT', sub: `${st.logs.reduce((a, b) => a + b.logs, 0)} logs · ${inrShort(st.logs.reduce((a, b) => a + b.value, 0))} at cost`, icon: 'log' }, { label: 'Low / out of stock', value: st.totals.low, unit: 'items', sub: 'Below reorder level', icon: 'alert', bad: st.totals.low > 0 }, { label: 'Promised to orders', value: st.products.reduce((a, p) => a + p.reserved, 0), unit: 'sheets', sub: 'Not yet loaded on a truck', icon: 'cart' }])}
-    <div class="mt">${tabs([{ id: 'stock', label: 'Plywood', icon: 'boxes' }, { id: 'count', label: 'Stock counts (Mon & Thu)', icon: 'check' }, { id: 'logs', label: 'Logs in yard', icon: 'log' }, { id: 'ledger', label: 'All movements', icon: 'history' }], tab, '#/inventory')}</div>
+    <div class="mt">${tabs([{ id: 'stock', label: 'Plywood', icon: 'boxes' }, { id: 'count', label: 'Counts', icon: 'check' }, { id: 'logs', label: 'Logs in yard', icon: 'log' }, { id: 'ledger', label: 'Movements', icon: 'history' }], tab, '#/inventory')}</div>
     <div class="card" id="tbl"></div>`);
   if (can('inventory.edit')) { el.querySelector('#adj').onclick = () => adjust(st); el.querySelector('#cnt').onclick = () => countModal(); }
   if (route.query.get('new') && tab === 'count' && can('inventory.edit')) { history.replaceState(null, '', location.hash.replace(/([?&])new=[^&]*&?/, '$1').replace(/[?&]$/, '')); countModal(); }
   const box = el.querySelector('#tbl');
   if (tab === 'stock') {
     mountTable(box, {
-      rows: st.products, exportName: 'stock', pageSize: 40, sort: 0, dir: 'asc', initialQuery: route.query.get('q') || '', placeholder: 'Search product, SKU, species…',
+      rows: st.products, phone: { t: (r) => r.name.replace(' plywood', ''), s: (r) => (r.sqftPerSheet ? `${inr(r.rate, 2)} a sq ft${r.reserved ? `, ${fmt(r.reserved)} promised` : ''}` : r.category), v: (r) => fmt(r.total), x: (r) => (r.reorder && r.status !== 'OK' ? pill(r.status) : r.unit === 'Sheet' ? 'sheets' : r.unit), img: (r) => raw(productArt(r)) }, exportName: 'stock', pageSize: 40, sort: 0, dir: 'asc', initialQuery: route.query.get('q') || '', placeholder: 'Search product, SKU, species…',
       searchText: (r) => `${r.name} ${r.sku} ${r.category} ${r.species || ''}`,
       filters: [...cats.map((c) => ({ id: c, label: c, test: (r) => r.category === c })), { id: 'low', label: 'Low / out', test: (r) => r.status !== 'OK' && r.reorder }],
       columns: [
@@ -56,7 +56,7 @@ export async function render(el, { route }) {
     const rows = await get('/api/inventory/ledger?limit=1500');
     box.insertAdjacentHTML('beforebegin', String(html`<div class="notice info" style="margin-bottom:12px">${ic('lock', 'sm')}<span>Movements can't be edited or deleted. Corrections go through a stock count or an adjustment approved by the MD, which adds a new entry.</span></div>`));
     mountTable(box, {
-      rows, exportName: 'stock-ledger', pageSize: 25, placeholder: 'Search item, reference, user…',
+      rows, phone: { t: (r) => r.itemName, s: (r) => `${(TYPE[r.type] || [r.type])[0]}, ${ts(r.ts)}`, v: 'qty', x: false, hide: ['itemName', 'ts', 'type'] }, exportName: 'stock-ledger', pageSize: 25, placeholder: 'Search item, reference, user…',
       filters: Object.entries(TYPE).map(([k, v]) => ({ id: k, label: v[0], test: (r) => r.type === k })),
       columns: [
         { key: 'ts', label: 'Date & time', render: (r) => ts(r.ts) },
@@ -118,7 +118,7 @@ async function countTab(box) {
   const btn = box.parentElement.querySelector('[data-count]');
   if (btn) btn.onclick = () => countModal(c);
   mountTable(box, {
-    rows: c.counts, exportName: 'stock-counts', pageSize: 20, placeholder: 'Search count…', onRow: (r) => countDetail(r.id),
+    rows: c.counts, phone: { t: (r) => date(r.date), s: (r) => `${r.products} stacks, ${r.countedBy.split(' ')[0]}`, v: (r) => (r.differences ? `${r.differences} differ` : 'All matched'), x: (r) => (r.differences ? pill(r.status, r.status === 'Waiting for MD' ? 'warn' : 'neutral') : '') }, exportName: 'stock-counts', pageSize: 20, placeholder: 'Search count…', onRow: (r) => countDetail(r.id),
     filters: [{ id: 'diff', label: 'With differences', test: (r) => r.differences > 0 }, { id: 'wait', label: 'Waiting for MD', test: (r) => r.status === 'Waiting for MD' }],
     columns: [
       { key: 'no', label: 'Count', render: (r) => html`<b>${r.no}</b><div class="small muted">${date(r.date)} · ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(r.date).getDay()]}</div>` },
@@ -144,10 +144,11 @@ async function countDetail(id) {
 }
 
 async function countModal(pre) {
+  if (useFlow()) { go('#/count'); return; }
   const c = pre || (await get('/api/stock-counts'));
   const cats = [...new Set(c.products.map((p) => p.category))];
   openModal({
-    title: `Stock count — ${date(new Date().toISOString().slice(0, 10))}`, wide: true, submit: 'Save count',
+    title: 'Count stock', wide: true, submit: 'Save count',
     body: html`<div class="form">
       <div class="notice info">${ic('info', 'sm')}<span>Count each stack and type the number of sheets. Leave a box empty if it matches the system. Any difference goes to the MD.</span></div>
       <div class="table-wrap" style="max-height:440px;overflow:auto"><table class="t count-t"><thead><tr><th>Product</th><th class="num">System says</th><th style="width:130px">Counted</th><th class="num" style="width:100px">Difference</th></tr></thead><tbody>
@@ -170,9 +171,11 @@ async function countModal(pre) {
       });
     },
     onSubmit: async (f) => {
-      const lines = [...f.querySelectorAll('input[name^=c_]')].map((i) => ({ productId: i.name.slice(2), counted: i.value === '' ? i.dataset.sys : i.value }));
+      // Boxes left empty mean "matches", so they use the stock as it is now, even if something moved while counting
+      const now = Object.fromEntries((await get('/api/stock-counts')).products.map((p) => [p.id, p.system]));
+      const lines = [...f.querySelectorAll('input[name^=c_]')].map((i) => ({ productId: i.name.slice(2), counted: i.value === '' ? now[i.name.slice(2)] ?? i.dataset.sys : i.value }));
       const r = await post('/api/stock-counts', { lines, note: f.note.value });
-      toast(r.differences ? `${r.no} saved — ${r.differences} difference(s) sent to the MD` : `${r.no} saved — everything matched`, r.differences ? 'bad' : 'good');
+      toast(r.differences ? `${r.no} saved. ${r.differences} difference${r.differences === 1 ? '' : 's'} sent to the MD` : `${r.no} saved. Everything matched`, r.differences ? 'bad' : 'good');
       refreshBadges();
       location.hash = '#/inventory?tab=count';
       rerender();

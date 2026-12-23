@@ -2,7 +2,8 @@ import { get, post } from '../api.js';
 import { html, raw, ic, inr, inrShort, fmt, date, ts, tabs, mountTable, openModal, toast, options, statStrip } from '../ui.js';
 import { hbar } from '../charts.js';
 import { logArt, rings } from '../art.js';
-import { can, masters, speciesColor, go, refreshBadges } from '../app.js';
+import { drawCodes } from '../qr.js';
+import { can, masters, speciesColor, go, refreshBadges, useFlow } from '../app.js';
 // Charts are drawn on a narrower canvas on phones so their labels stay readable.
 const W = (wide = 680) => (innerWidth < 640 ? 360 : innerWidth < 1100 ? Math.min(wide, 620) : wide);
 
@@ -13,10 +14,10 @@ export async function render(el, { route }) {
   const tab = route.query.get('tab') || 'entries';
   const [sum, m] = await Promise.all([get('/api/yard/summary'), masters()]);
   el.innerHTML = String(html`
-    <div class="page-head"><div><h1>Log yard — Magadi</h1><div class="sub">Teak from farmers and imported logs (Canada, Vietnam, USA) · every log measured and numbered on arrival</div></div>
+    <div class="page-head"><div><h1>Logs in</h1><div class="sub">Every log is measured and numbered when it reaches the Magadi yard</div></div>
       <div class="actions">${can('yard.edit') ? html`<button class="btn primary" id="newGe">${ic('plus', 'sm')} Logs arrived</button>` : ''}</div></div>
     ${statStrip([{ label: 'Logs in yard', value: sum.inYard.logs, unit: 'logs', sub: `${fmt(sum.inYard.cft)} CFT · ${inrShort(sum.inYard.value)} at cost`, icon: 'log' }, { label: 'Received today', value: sum.today.cft, unit: 'CFT', sub: `${sum.today.logs} logs · ${sum.today.trucks} truck(s)`, icon: 'truck' }, { label: 'Received this month', value: sum.month.cft, unit: 'CFT', sub: `${sum.month.trucks} trucks · ${inrShort(sum.month.amount)}`, icon: 'calc' }])}
-    <div class="card mt"><div class="card-h"><div><h3>Yard stock by species</h3><div class="sub">Round logs waiting for production · volume by Hoppus rule: (girth ÷ 4)² × length ÷ 144</div></div></div>
+    <div class="card mt"><div class="card-h"><div><h3>Yard stock by species</h3><div class="sub">Volume by the Hoppus rule: (girth ÷ 4)² × length ÷ 144</div></div></div>
       <div class="card-b chart">${raw(hbar({ width: W(), items: sum.species.map((s) => ({ label: s.name, value: s.cft, color: s.color })), format: (v) => `${fmt(v)} CFT`, rowH: 30, width: W(1100) }))}</div></div>
     <div class="mt-l">${tabs([{ id: 'entries', label: 'Arrivals', icon: 'truck' }, { id: 'logs', label: 'Logs in yard', icon: 'log' }, { id: 'suppliers', label: 'Farmers & importers', icon: 'users' }], tab, '#/yard')}</div>
     <div class="card" id="tbl"></div>`);
@@ -26,7 +27,7 @@ export async function render(el, { route }) {
   if (tab === 'entries') {
     const rows = await get('/api/yard/gate-entries');
     mountTable(box, {
-      rows, exportName: 'gate-entries', placeholder: 'Search supplier, vehicle, GE no…', onRow: (r) => go(`#/yard/${r.id}`),
+      rows, phone: { t: (r) => r.supplier.replace(/^Farmer — /, ''), s: (r) => `${r.species}, ${date(r.ts)}`, v: (r) => `${fmt(r.totalCft)} CFT`, x: (r) => `${r.logCount} logs`, img: () => raw(logArt()) }, exportName: 'gate-entries', placeholder: 'Search supplier, vehicle, GE no…', onRow: (r) => go(`#/yard/${r.id}`),
       filters: [{ id: 'farmer', label: 'From farmers', test: (r) => r.source !== 'Import' }, { id: 'import', label: 'Imported', test: (r) => r.source === 'Import' }, ...m.species.map((s) => ({ id: s.id, label: s.name, test: (r) => r.speciesId === s.id }))],
       columns: [
         { key: 'no', label: 'Arrival', render: (r) => html`<b>${r.no}</b><div class="small muted">${ts(r.ts)}</div>` },
@@ -44,7 +45,7 @@ export async function render(el, { route }) {
   } else if (tab === 'logs') {
     const rows = await get('/api/yard/logs?status=In%20yard');
     mountTable(box, {
-      rows, exportName: 'logs-in-yard', placeholder: 'Search tag, species, supplier…', pageSize: 20,
+      rows, phone: { t: (r) => r.tag, s: (r) => `${r.speciesName}, ${r.girth} in girth, ${r.length} ft`, v: (r) => `${fmt(r.cft)} CFT`, x: (r) => html`<span class="${r.ageDays > 45 ? 'late' : ''}">${r.ageDays} days</span>` }, exportName: 'logs-in-yard', placeholder: 'Search tag, species, supplier…', pageSize: 20,
       filters: m.species.map((s) => ({ id: s.id, label: s.name, test: (r) => r.species === s.id })),
       columns: [
         { key: 'tag', label: 'Log tag', render: (r) => html`<span class="cell-main"><span class="thumb" style="width:28px;height:28px;border-radius:50%">${raw(logArt(speciesColor(r.species), r.tag))}</span><span class="mono"><b>${r.tag}</b></span></span>` },
@@ -62,7 +63,7 @@ export async function render(el, { route }) {
   } else {
     const rows = m.suppliers;
     mountTable(box, {
-      rows, exportName: 'suppliers', columns: [
+      rows, phone: { t: 'name', s: (r) => r.place, v: (r) => `${r.paymentDays} days`, x: () => 'to pay' }, exportName: 'suppliers', columns: [
         { key: 'code', label: 'Code', render: (r) => html`<span class="mono">${r.code}</span>` },
         { key: 'name', label: 'Supplier', render: (r) => html`<b>${r.name}</b>` },
         { key: 'type', label: 'Type', render: (r) => html`<span class="tag">${r.type}</span>` },
@@ -77,6 +78,7 @@ export async function render(el, { route }) {
 }
 
 function newGateEntry(m) {
+  if (useFlow()) { go('#/arrival'); return; }
   const logRow = (i) => `<tr data-row><td class="muted">${i}</td><td><input class="input sm" name="girth" type="number" min="6" max="240" step="0.5" inputmode="decimal" aria-label="Girth inches"></td><td><input class="input sm" name="length" type="number" min="1" max="60" step="0.5" inputmode="decimal" aria-label="Length feet"></td><td class="num" data-cft>—</td><td><button type="button" class="btn ghost sm" data-del aria-label="Remove log">${ic('x', 'sm')}</button></td></tr>`;
   const body = html`
     <div class="form">
@@ -143,7 +145,7 @@ function newGateEntry(m) {
       const logs = [...f.querySelectorAll('[data-row]')].map((tr) => ({ girth: tr.querySelector('[name=girth]').value, length: tr.querySelector('[name=length]').value })).filter((l) => l.girth || l.length);
       if (!logs.length) throw new Error('Enter girth and length for at least one log');
       const res = await post('/api/yard/gate-entries', { supplierId: f.supplierId.value, species: f.species.value, rate: f.rate.value, vehicle: f.vehicle.value, transitPass: f.transitPass.value, billOfEntry: f.billOfEntry.value, container: f.container.value, supplierBillNo: f.supplierBillNo.value, logs });
-      toast(`${res.no} saved — ${res.logCount} logs numbered, ${fmt(res.totalCft)} CFT. Tags are ready to print.`);
+      toast(`${res.no} saved. ${res.logCount} logs, ${fmt(res.totalCft)} CFT. The tags are ready.`);
       refreshBadges();
       go(`#/yard/${res.id}`);
     },
@@ -155,12 +157,12 @@ async function detail(el, id) {
   const color = g.speciesInfo.color;
   el.innerHTML = String(html`
     <div class="crumbs"><a href="#/yard">Log yard</a>${ic('chevronRight', 'sm')}${g.no}</div>
-    <div class="page-head"><div><h1>${g.no} · ${g.logCount} ${g.speciesInfo.name} logs</h1><div class="sub">Received ${ts(g.ts)} from ${g.supplier.name}${g.source === 'Import' ? ` (${g.country})` : ''} · entered by ${g.createdByName}</div></div>
+    <div class="page-head"><div><h1>${g.logCount} ${g.speciesInfo.name.toLowerCase()} logs</h1><div class="sub">From ${g.supplier.name.replace(/^Farmer — /, '')}${g.source === 'Import' ? `, ${g.country}` : ''} on ${ts(g.ts)}. Entered by ${g.createdByName}.</div></div>
       <div class="actions"><button class="btn" data-print>${ic('printer', 'sm')} Print log tags</button></div></div>
     <div class="grid g-main">
       <div class="card"><div class="card-h"><h3>Log tags</h3><div class="sub">Stick one tag on each log end — the ID follows the log into production</div></div>
         <div class="card-b"><div class="tags-grid">${g.logs.map((l) => html`<div class="log-tag"><svg class="rings" viewBox="0 0 100 100" aria-hidden="true">${raw(rings(color, l.tag))}</svg>
-          <div class="lt-sp">${g.speciesInfo.name} · ${g.no}</div><div class="lt-id">${l.tag}</div>
+          <div class="lt-sp">${g.speciesInfo.name} · ${g.no}</div><div class="lt-id">${l.tag}</div><span class="lt-qr" data-qr="${l.tag}"></span>
           <div class="lt-m"><div>Girth<b>${l.girth}″</b></div><div>Length<b>${l.length}′</b></div><div>Volume<b>${fmt(l.cft)}</b></div></div>
           <div class="small muted" style="margin-top:6px">${date(l.receivedOn)} · ${l.status === 'In yard' ? 'In yard' : html`Peeled in <a href="#/production/${l.workOrderId}">${l.workOrderId}</a>`}</div></div>`)}</div></div></div>
       <div class="stack">
@@ -182,4 +184,5 @@ async function detail(el, id) {
         </div></div>
       </div>
     </div>`);
+  drawCodes(el).catch(() => {}); // the printed number still works without the code
 }

@@ -1,6 +1,6 @@
 import { post, put } from '../api.js';
 import { html, raw, ic, inr, inrShort, tabs, mountTable, openModal, toast, options, pill, esc } from '../ui.js';
-import { productArt, speciesArt } from '../art.js';
+import { productArt } from '../art.js';
 import { can, masters, speciesColor, rerender } from '../app.js';
 
 export async function render(el, { route }) {
@@ -8,17 +8,17 @@ export async function render(el, { route }) {
   const m = await masters(true);
   const edit = can('masters.edit');
   el.innerHTML = String(html`
-    <div class="page-head"><div><h1>Masters</h1><div class="sub">Products, wood species, suppliers, distributors and locations used across the system</div></div>
+    <div class="page-head"><div><h1>Products and parties</h1><div class="sub">The lists every other page uses</div></div>
       <div class="actions">${edit && tab !== 'locations' ? html`<button class="btn primary" id="add">${ic('plus', 'sm')} Add ${tab === 'species' ? 'species' : tab.slice(0, -1)}</button>` : ''}</div></div>
     ${tabs([{ id: 'products', label: 'Products', icon: 'boxes', count: m.products.length }, { id: 'species', label: 'Wood species', icon: 'tree', count: m.species.length }, { id: 'suppliers', label: 'Suppliers', icon: 'log', count: m.suppliers.length }, { id: 'distributors', label: 'Distributors', icon: 'store', count: m.distributors.length }, { id: 'locations', label: 'Locations', icon: 'map', count: m.locations.length }], tab, '#/masters')}
-    ${tab === 'species' ? html`<div class="grid g3">${m.species.map((s) => html`<div class="card" style="overflow:hidden"><div style="height:110px">${raw(speciesArt(s).replace('<svg', '<svg preserveAspectRatio="none" style="width:100%;height:110px;display:block"'))}</div>
+    ${tab === 'species' ? html`<div class="grid g3">${m.species.map((s) => html`<div class="card" style="overflow:hidden"><div style="height:110px"><img src="/img/woods/wood-${/pine/i.test(s.name) ? 'pine' : 'teak'}.jpg" alt="" loading="lazy" style="width:100%;height:110px;object-fit:cover;display:block;border-radius:14px"></div>
       <div class="card-b"><div class="row"><div><h3 style="font-size:16px">${s.name}</h3><div class="small muted"><i>${s.botanical}</i></div></div>${edit ? html`<button class="btn sm" style="margin-left:auto" data-edit-sp="${s.id}">${ic('edit', 'sm')} Edit</button>` : ''}</div>
       <dl class="kv-list mt"><dt>Log rate</dt><dd>${inr(s.logRate)} / CFT</dd><dt>Permit</dt><dd>${s.transitPass ? 'Tree-cutting permit needed' : 'Not needed'}</dd><dt>Products</dt><dd>${m.products.filter((p) => p.species === s.id).length}</dd></dl></div></div>`)}</div>` : html`<div class="card" id="tbl"></div>`}`);
   const box = el.querySelector('#tbl');
   const sp = (id) => m.species.find((x) => x.id === id)?.name || '—';
   if (tab === 'products') {
     mountTable(box, {
-      rows: m.products, exportName: 'products', pageSize: 40, onRow: edit ? (r) => productModal(m, r) : null, placeholder: 'Search product, SKU, HSN…',
+      rows: m.products, phone: { t: (r) => r.name.replace(' plywood', ''), s: (r) => r.sku, v: (r) => inr(r.rate, 2), x: (r) => (r.active ? (r.sqftPerSheet ? 'a sq ft' : `a ${r.unit}`) : 'Off'), img: (r) => raw(productArt(r)) }, exportName: 'products', pageSize: 40, onRow: edit ? (r) => productModal(m, r) : null, placeholder: 'Search product, SKU, HSN…',
       filters: [...new Set(m.products.map((p) => p.category))].map((c) => ({ id: c, label: c, test: (r) => r.category === c })),
       columns: [
         { key: 'name', label: 'Product', render: (r) => html`<span class="cell-main"><span class="thumb">${raw(productArt(r, speciesColor(r.species)))}</span><span><div class="n">${r.name}</div><div class="s">${r.sku}</div></span></span>` },
@@ -29,7 +29,7 @@ export async function render(el, { route }) {
     });
   } else if (tab === 'suppliers') {
     mountTable(box, {
-      rows: m.suppliers, exportName: 'suppliers', onRow: edit ? (r) => supplierModal(m, r) : null, columns: [
+      rows: m.suppliers, phone: { t: (r) => r.name.replace(/^Farmer — /, ''), s: (r) => `${r.type}, ${r.place}`, v: (r) => `${r.paymentDays} days`, x: () => 'to pay' }, exportName: 'suppliers', onRow: edit ? (r) => supplierModal(m, r) : null, columns: [
         { key: 'code', label: 'Code', render: (r) => html`<span class="mono">${r.code}</span>` }, { key: 'name', label: 'Supplier', render: (r) => html`<b>${r.name}</b>` },
         { key: 'type', label: 'Type' }, { key: 'place', label: 'Place' }, { key: 'species', label: 'Supplies', render: (r) => r.species.map(sp).join(', ') },
         { key: 'gstin', label: 'GSTIN', render: (r) => html`<span class="mono small">${r.gstin || 'Unregistered'}</span>` }, { key: 'paymentDays', label: 'Pay in', num: true, render: (r) => `${r.paymentDays} d` }, { key: 'active', label: 'Status', render: (r) => pill(r.active ? 'Active' : 'Disabled') },
@@ -37,7 +37,7 @@ export async function render(el, { route }) {
     });
   } else if (tab === 'distributors') {
     mountTable(box, {
-      rows: m.distributors, exportName: 'distributor-master', pageSize: 25, onRow: edit ? (r) => distributorModal(m, r) : null, columns: [
+      rows: m.distributors, phone: { t: (r) => r.name, s: (r) => `${r.city}, ${r.discount}% discount`, v: (r) => inrShort(r.creditLimit), x: (r) => `${r.creditDays} days` }, exportName: 'distributor-master', pageSize: 25, onRow: edit ? (r) => distributorModal(m, r) : null, columns: [
         { key: 'code', label: 'Code', render: (r) => html`<span class="mono">${r.code}</span>` }, { key: 'name', label: 'Distributor', render: (r) => html`<b>${r.name}</b>` },
         { key: 'city', label: 'City' }, { key: 'state', label: 'State' }, { key: 'gstin', label: 'GSTIN', render: (r) => html`<span class="mono small">${r.gstin}</span>` },
         { key: 'creditLimit', label: 'Credit limit', num: true, render: (r) => inrShort(r.creditLimit) }, { key: 'creditDays', label: 'Days', num: true }, { key: 'discount', label: 'Disc.', num: true, render: (r) => `${r.discount}%` },
@@ -45,7 +45,7 @@ export async function render(el, { route }) {
       ],
     });
   } else if (tab === 'locations') {
-    mountTable(box, { rows: m.locations, search: false, paginate: false, columns: [{ key: 'id', label: 'Code', render: (r) => html`<span class="mono">${r.id}</span>` }, { key: 'name', label: 'Location', render: (r) => html`<b>${r.name}</b>` }, { key: 'kind', label: 'Type' }] });
+    mountTable(box, { rows: m.locations, phone: { t: 'name', v: (r) => r.kind, x: false, hide: ['id', 'name', 'kind'] }, search: false, paginate: false, columns: [{ key: 'id', label: 'Code', render: (r) => html`<span class="mono">${r.id}</span>` }, { key: 'name', label: 'Location', render: (r) => html`<b>${r.name}</b>` }, { key: 'kind', label: 'Type' }] });
   }
   const add = el.querySelector('#add');
   if (add) add.onclick = () => ({ products: () => productModal(m), suppliers: () => supplierModal(m), distributors: () => distributorModal(m), species: () => speciesModal() }[tab]());

@@ -31,7 +31,7 @@ export async function render(el, { route }) {
       <div class="actions"><button class="btn primary" data-print>${ic('printer', 'sm')} Print / save PDF</button></div></div>
     <div class="doc">
       <div class="doc-head">
-        <div style="display:flex;gap:12px;align-items:flex-start"><img src="/img/logo.svg" alt="" width="46" height="46"><div><h2>${c.name}</h2><div class="small">${c.address}</div><div class="small">GSTIN <b>${c.gstin}</b>${c.demo ? ' (sample)' : ''} · PAN ${c.pan} · ${c.phone}</div></div></div>
+        <div style="display:flex;gap:12px;align-items:flex-start"><img src="/img/brand/raajply-emblem.png" alt="" style="width:52px;height:auto"><div><h2>${c.name}</h2><div class="small">${c.address}</div><div class="small">GSTIN <b>${c.gstin}</b>${c.demo ? ' (sample)' : ''} · PAN ${c.pan} · ${c.phone}</div></div></div>
         <div style="text-align:right"><h2>TAX INVOICE</h2><div class="small">Original for recipient</div>${c.demo ? html`<div class="watermark">DEMO — NOT A VALID TAX DOCUMENT</div>` : ''}</div>
       </div>
       <div class="parties">

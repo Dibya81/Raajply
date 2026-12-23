@@ -2,6 +2,7 @@
 const crypto = require('crypto');
 const store = require('../db');
 const audit = require('../services/audit');
+const auto = require('../services/automation');
 const stock = require('../services/stock');
 const fin = require('../services/finance');
 const { HttpError, nowTs, today, round2, round0, addDays, fyLabel, sum, lineSqft, lineAmount } = require('../util');
@@ -162,8 +163,10 @@ module.exports = function register(r) {
     db.dispatches.push({ id: dno, no: dno, date: t, ts, orderId: o.id, distributorId: d.id, vehicle, driver, transporter, ewayBill: ewb, invoiceId: ino, status: 'In transit', deliveredOn: null, userId: user.id });
     for (const l of o.lines) stock.post({ ts, date: t, type: 'DISPATCH', itemType: 'product', itemId: l.productId, qty: -l.qty, unit: l.unit, location: P[l.productId].location, ref: dno, refType: 'dispatch', userId: user.id, note: `${o.no} → ${d.name}` });
     o.status = 'Dispatched'; o.dispatchId = dno;
+    auto.dispatched(db.dispatches[db.dispatches.length - 1], inv, d);
     audit.log(user, 'create', 'Dispatch', dno, `${o.no} dispatched in ${vehicle}${ewb ? `, e-way bill ${ewb}` : ''}`);
     audit.log(user, 'create', 'Invoice', ino, `₹${total.toLocaleString('en-IN')} to ${d.name}${inv.irn ? ' · IRN generated (demo)' : ''}`);
+    auto.after(user);
     store.save();
     return { dispatchId: dno, invoiceId: ino, ewayBill: ewb, total };
   });
@@ -173,6 +176,7 @@ module.exports = function register(r) {
     if (x.status === 'Delivered') throw new HttpError(409, 'Already delivered');
     x.status = 'Delivered'; x.deliveredOn = today();
     audit.log(user, 'update', 'Dispatch', x.no, 'Marked delivered');
+    auto.delivered(x, find('distributors', x.distributorId, 'Distributor'));
     store.save();
     return x;
   });

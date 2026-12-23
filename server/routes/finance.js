@@ -1,6 +1,7 @@
 'use strict';
 const store = require('../db');
 const audit = require('../services/audit');
+const auto = require('../services/automation');
 const fin = require('../services/finance');
 const acc = require('../services/accounts');
 const { HttpError, today, round0, sum, addDays } = require('../util');
@@ -42,7 +43,8 @@ module.exports = function register(r) {
     return db.invoices.slice().reverse().map((i) => ({ id: i.id, no: i.no, date: i.date, dueDate: i.dueDate, distributor: D[i.distributorId]?.name, distributorId: i.distributorId, state: i.placeOfSupply, taxable: i.taxable, gst: i.cgst + i.sgst + i.igst, total: i.total, ewayBill: i.ewayBill, irn: i.irn ? i.irn.slice(0, 12) + '…' : '', ...st[i.id] }));
   });
 
-  r.get('/api/finance/invoices/:id', ['finance.view', 'sales.view', 'dispatch.view'], ({ params }) => {
+  // Invoice numbers contain slashes, and Firebase decodes %2F before the request arrives, so accept both forms
+  r.get('/api/finance/invoices/:id*', ['finance.view', 'sales.view', 'dispatch.view'], ({ params }) => {
     const db = store.get();
     const i = find('invoices', params.id, 'Invoice');
     const st = fin.invoiceStatuses()[i.id];
@@ -66,6 +68,7 @@ module.exports = function register(r) {
     const rec = { id: no, no, date: body.date && /^\d{4}-\d{2}-\d{2}$/.test(body.date) && body.date <= today() ? body.date : today(), distributorId: d.id, amount, mode, ref: str(body.ref, 'Reference', { required: mode !== 'Cash', max: 60 }) || 'Cash', note: str(body.note, 'Note', { required: false, max: 200 }), userId: user.id };
     db.receipts.push(rec);
     audit.log(user, 'create', 'Receipt', no, `₹${amount.toLocaleString('en-IN')} from ${d.name} (${mode})`);
+    auto.after(user);
     store.save();
     return rec;
   });

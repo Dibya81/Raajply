@@ -10,10 +10,12 @@ export function hasToken() { return !!token || hasSession(); }
 
 export async function api(path, { method = 'GET', body } = {}) {
   const bearer = hasSession() ? await idToken() : token;
+  const text = body ? JSON.stringify(body) : undefined;
   const res = await fetch(path, {
     method,
     headers: { 'Content-Type': 'application/json', ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
+    body: text,
+    keepalive: method !== 'GET' && (!text || text.length < 30000), // a saved entry still arrives if the page is closed
   });
   let data = null;
   try { data = await res.json(); } catch { /* empty */ }

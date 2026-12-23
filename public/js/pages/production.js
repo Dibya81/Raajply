@@ -2,7 +2,7 @@ import { get, post } from '../api.js';
 import { html, raw, ic, fmt, date, ts, pill, mountTable, openModal, toast, options, statStrip, dateShort } from '../ui.js';
 import { hbar, lineChart, legend, barChart } from '../charts.js';
 import { logArt, productArt } from '../art.js';
-import { can, masters, speciesColor, go } from '../app.js';
+import { can, masters, speciesColor, go, useFlow } from '../app.js';
 // Charts are drawn on a narrower canvas on phones so their labels stay readable.
 // Short day labels on phones so 14 bars don't collide.
 const dayLabel = (d) => (innerWidth < 640 ? String(Number(d.slice(8, 10))) : dateShort(d));
@@ -13,22 +13,23 @@ const recColor = (y, target, low) => (y === null || y === undefined ? 'inherit' 
 export async function render(el, { route }) {
   if (route.id) return detail(el, route.id);
   const [s, rows, m] = await Promise.all([get('/api/production/summary'), get('/api/production/work-orders'), masters()]);
-  const series = [{ name: 'Logs peeled (CFT)', color: '#f59e0b', values: s.days.map((d) => d.input) }, { name: 'Veneer (CFT)', color: '#4f46e5', values: s.days.map((d) => d.veneer) }];
+  const series = [{ name: 'Logs peeled (CFT)', color: '#c8a57a', values: s.days.map((d) => d.input) }, { name: 'Veneer (CFT)', color: '#1b1a18', values: s.days.map((d) => d.veneer) }];
   el.innerHTML = String(html`
-    <div class="page-head"><div><h1>Production</h1><div class="sub">Logs are peeled into veneer, glued and pressed into sheets, then finished · recorded as sheets made each day</div></div>
+    <div class="page-head"><div><h1>Production</h1><div class="sub">Logs are peeled into veneer, pressed into sheets and finished</div></div>
       <div class="actions">${can('production.edit') ? html`<button class="btn primary" id="newWo">${ic('plus', 'sm')} Start peeling</button>` : ''}</div></div>
     <div class="flow">${[['log', 'Logs from yard', 'Numbered & measured'], ['refresh', 'Peeling', 'Logs → thin veneer'], ['layers', 'Glue & hot press', 'Veneers → plywood'], ['sparkle', 'Finishing', 'Trim, sand, grade'], ['boxes', 'Godown', 'Ready to sell']].map(([i, t, sub], k) => html`<div class="flow-step" style="--i:${k}"><span>${ic(i, 'sm')}</span><b>${t}</b><small>${sub}</small></div>`)}</div>
     ${statStrip([{ label: 'Sheets made per day', value: s.sheetsPerDay, unit: 'sheets', sub: 'Average, last 30 working days', icon: 'factory' }, { label: 'Sheets this month', value: s.monthSheets, unit: 'sheets', sub: `${fmt(s.monthOutputCft)} CFT of plywood`, icon: 'boxes' }, { label: 'Recovery, last 30 days', value: s.yield30, unit: '%', sub: `Veneer ÷ log volume · target ${s.target}%`, icon: 'gauge', good: s.yield30 >= s.target, bad: s.yield30 < s.low }, { label: 'Batches below ' + s.low + '%', value: s.lowYield30, unit: '', sub: s.inProgress ? `${s.inProgress} batch(es) still running` : 'Check knife, log quality, operator', icon: 'alert', bad: s.lowYield30 > 0 }])}
     <div class="grid g2 mt">
-      <div class="card"><div class="card-h"><div><h3>Sheets made per day</h3><div class="sub">Last 14 days</div></div></div><div class="card-b chart">${raw(barChart({ width: W(), data: s.days.map((d) => ({ label: dayLabel(d.date), values: [d.sheets] })), series: [{ name: 'Sheets', color: '#4f46e5' }], format: (v) => `${fmt(v)}` }))}</div></div>
+      <div class="card"><div class="card-h"><div><h3>Sheets made per day</h3><div class="sub">Last 14 days</div></div></div><div class="card-b chart">${raw(barChart({ width: W(), data: s.days.map((d) => ({ label: dayLabel(d.date), values: [d.sheets] })), series: [{ name: 'Sheets', color: '#1b1a18' }], format: (v) => `${fmt(v)}` }))}</div></div>
       <div class="card"><div class="card-h"><div><h3>Logs peeled vs veneer produced</h3><div class="sub">Last 14 days, CFT</div></div><div class="right">${raw(legend(series))}</div></div><div class="card-b chart">${raw(lineChart({ width: W(), labels: s.days.map((d) => dateShort(d.date)), series, format: (v) => `${fmt(v)} CFT` }))}</div></div>
     </div>
     <div class="card mt"><div class="card-h"><div><h3>Recovery by wood</h3><div class="sub">Last 30 days · how much of each log became usable veneer</div></div></div><div class="card-b chart">${raw(hbar({ width: W(), items: s.bySpecies.map((x) => ({ label: `${x.name} · ${fmt(x.sheets)} sheets`, value: x.yield, color: x.color })), max: 100, target: s.target, format: (v) => `${fmt(v)}%`, rowH: 34, width: W(1100) }))}</div></div>
     <div class="card mt" id="tbl"></div>`);
   if (can('production.edit')) el.querySelector('#newWo').onclick = () => newBatch(m);
+  if (route.query.get('record') && can('production.edit')) { const w = rows.find((r) => r.status === 'In progress'); if (w) { go(`#/production/${w.id}`); return; } }
   if (route.query.get('new') && can('production.edit')) { history.replaceState(null, '', location.hash.replace(/([?&])new=[^&]*&?/, '$1').replace(/[?&]$/, '')); newBatch(m); }
   mountTable(el.querySelector('#tbl'), {
-    rows, exportName: 'production-batches', onRow: (r) => go(`#/production/${r.id}`), placeholder: 'Search batch, wood…',
+    rows, phone: { t: (r) => `Batch ${Number(r.no.replace(/\D/g, ''))}`, s: (r) => `${r.logs} ${r.species.toLowerCase()} logs, ${date(r.date)}`, v: (r) => (r.status === 'Closed' ? `${fmt(r.sheets)} sheets` : 'Running'), x: (r) => (r.yield === null ? `${fmt(r.inputCft)} CFT` : html`<span class="${r.yield < s.low ? 'late' : ''}">${fmt(r.yield)}% recovery</span>`) }, exportName: 'production-batches', onRow: (r) => go(`#/production/${r.id}`), placeholder: 'Search batch, wood…',
     filters: [{ id: 'In progress', label: 'Running', test: (r) => r.status === 'In progress' }, { id: 'Closed', label: 'Finished', test: (r) => r.status === 'Closed' }, { id: 'low', label: `Below ${s.low}%`, test: (r) => r.yield !== null && r.yield < s.low }],
     columns: [
       { key: 'no', label: 'Batch', render: (r) => html`<b>${r.no}</b><div class="small muted">${date(r.date)}</div>` },
@@ -57,7 +58,7 @@ async function newBatch(m) {
     <div class="field"><label>Note (optional)</label><input class="input" name="note" placeholder="e.g. For BWP 18 mm order"></div>
   </div>`;
   openModal({
-    title: 'Start peeling — send logs to production', wide: true, submit: 'Start batch', body, footLeft: '0 logs · 0 CFT selected',
+    title: 'Start peeling', wide: true, submit: 'Start batch', body, footLeft: '0 logs · 0 CFT selected',
     onOpen: (f, modal) => {
       const list = f.querySelector('[data-list]');
       const upd = () => { const sel = [...list.querySelectorAll('input:checked')]; const c = sel.reduce((a, i) => a + Number(i.dataset.cft), 0); modal.setFoot(html`<b>${sel.length}</b> logs · <b>${fmt(c)}</b> CFT · expect about <b>${fmt(c * 0.75)}</b> CFT veneer`); };
@@ -77,7 +78,7 @@ async function newBatch(m) {
       if (!f.species.value) throw new Error('Choose teak or pine');
       if (!ids.length) throw new Error('Tick at least one log');
       const wo = await post('/api/production/work-orders', { species: f.species.value, shift: f.shift.value, note: f.note.value, logIds: ids });
-      toast(`${wo.no} started — ${ids.length} logs (${fmt(wo.inputCft)} CFT) sent for peeling`);
+      toast(`${wo.no} started with ${ids.length} logs, ${fmt(wo.inputCft)} CFT`);
       go(`#/production/${wo.id}`);
     },
   });
@@ -91,8 +92,8 @@ async function detail(el, id) {
   const T = w.target, LOW = w.low;
   el.innerHTML = String(html`
     <div class="crumbs"><a href="#/production">Production</a>${ic('chevronRight', 'sm')}${w.no}</div>
-    <div class="page-head"><div><h1>${w.no} · ${w.speciesInfo.name}</h1><div class="sub">Started ${ts(w.ts)} · ${w.shift} · ${w.supervisor}${w.note ? ` · ${w.note}` : ''}</div></div><div class="actions">${pill(open ? 'Running' : 'Finished')}</div></div>
-    ${statStrip([{ label: 'Logs peeled', value: w.logs.length, unit: 'logs', icon: 'log', sub: `${fmt(w.inputCft)} CFT from the yard` }, { label: 'Veneer produced', value: w.veneerCft || 0, unit: 'CFT', icon: 'layers', sub: open ? 'Enter when peeling is done' : 'From the peeling lathe' }, { label: 'Recovery', value: w.yield ?? 0, unit: '%', icon: 'gauge', sub: open ? `Target ${T}%` : w.yield < LOW ? `Below ${LOW}% — check knife & logs` : w.yield >= T ? 'On target' : `A little under the ${T}% target`, good: w.yield >= T, bad: w.yield !== null && w.yield < LOW }, { label: 'Sheets made', value: w.sheets || 0, unit: 'sheets', icon: 'boxes', sub: open ? 'Not recorded yet' : `${w.outputs.length} product(s)` }])}
+    <div class="page-head"><div><h1>Batch ${Number(w.no.replace(/\D/g, ''))}, ${w.speciesInfo.name.toLowerCase()}</h1><div class="sub">Started ${ts(w.ts)}, ${w.shift.split(' (')[0].toLowerCase()}, ${w.supervisor}.${w.note ? ` ${w.note}.` : ''}</div></div><div class="actions">${pill(open ? 'Running' : 'Finished')}</div></div>
+    ${statStrip([{ label: 'Logs peeled', value: w.logs.length, unit: 'logs', icon: 'log', sub: `${fmt(w.inputCft)} CFT from the yard` }, { label: 'Veneer produced', value: w.veneerCft || 0, unit: 'CFT', icon: 'layers', sub: open ? 'Enter when peeling is done' : 'From the peeling lathe' }, { label: 'Recovery', value: w.yield ?? 0, unit: '%', icon: 'gauge', sub: open ? `Target ${T}%` : w.yield < LOW ? `Below ${LOW}%, check the knife` : w.yield >= T ? 'On target' : `A little under the ${T}% target`, good: w.yield >= T, bad: w.yield !== null && w.yield < LOW }, { label: 'Sheets made', value: w.sheets || 0, unit: 'sheets', icon: 'boxes', sub: open ? 'Not recorded yet' : `${w.outputs.length} product(s)` }])}
     <div class="grid g-main mt">
       <div class="card"><div class="card-h"><h3>${open ? 'Record veneer & sheets made' : 'Sheets made'}</h3></div><div class="card-b" id="out"></div></div>
       <div class="card"><div class="card-h"><h3>Logs peeled</h3><div class="right"><span class="tag">${fmt(w.inputCft)} CFT</span></div></div>
@@ -110,6 +111,7 @@ async function detail(el, id) {
     return;
   }
   if (!can('production.edit')) { out.innerHTML = String(html`<div class="empty">Not recorded yet.</div>`); return; }
+  if (useFlow()) { out.innerHTML = String(html`<p class="t2" style="margin:0 0 14px">Enter the veneer and the sheets when peeling is done.</p><a class="btn big primary wide" href="#/sheets/${w.id}">Record sheets made</a>`); return; }
   const groups = [...new Set(w.products.map((p) => p.category))];
   out.innerHTML = String(html`<form id="outForm" class="form">
     <div class="step-h"><span>1</span><b>Veneer produced at the peeling lathe</b></div>
@@ -145,7 +147,7 @@ async function detail(el, id) {
     const byproducts = [...f.querySelectorAll('input[name^=b_]')].map((i) => ({ productId: i.name.slice(2), qty: i.value })).filter((x) => Number(x.qty) > 0);
     try {
       const r = await post(`/api/production/work-orders/${encodeURIComponent(w.id)}/output`, { veneerCft: f.veneerCft.value, outputs, byproducts });
-      toast(`${r.no} finished — ${fmt(r.sheets)} sheets, recovery ${fmt(r.yield)}%`, r.yield < LOW ? 'bad' : 'good');
+      toast(`${r.no} finished. ${fmt(r.sheets)} sheets, recovery ${fmt(r.yield)}%`, r.yield < LOW ? 'bad' : 'good');
       detail(el, id);
     } catch (ex) { toast(ex.message, 'bad'); }
   });

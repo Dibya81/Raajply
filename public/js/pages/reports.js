@@ -1,5 +1,5 @@
 import { get } from '../api.js';
-import { html, raw, ic, inr, inrShort, fmt, monthLabel, statStrip, mountTable, todayStr, date } from '../ui.js';
+import { html, raw, ic, inr, inrShort, fmt, monthLabel, statStrip, mountTable, openModal, todayStr, date } from '../ui.js';
 import { barChart, hbar, donut, legend, PALETTE, C } from '../charts.js';
 import { can } from '../app.js';
 // Charts are drawn on a narrower canvas on phones so their labels stay readable.
@@ -10,6 +10,7 @@ function addDays(d, n) { const [y, m, dd] = d.split('-').map(Number); const x = 
 export async function render(el, { route }) {
   const tabsAll = [
     { id: 'sales', label: 'Sales', icon: 'trend', perm: 'finance.view' },
+    { id: 'distributors', label: 'Distributors', icon: 'store', perm: ['sales.view', 'finance.view'] },
     { id: 'production', label: 'Production', icon: 'factory', perm: 'production.view' },
     { id: 'purchases', label: 'Log purchases', icon: 'log', perm: ['yard.view', 'finance.view'] },
     { id: 'stock', label: 'Stock', icon: 'boxes', perm: 'inventory.view' },
@@ -21,9 +22,9 @@ export async function render(el, { route }) {
   const from = route.query.get('from') || addDays(to, -(Number(preset) - 1));
   const qs = (o) => { const p = new URLSearchParams({ tab, p: preset, from, to, ...o }); return `#/reports?${p}`; };
   el.innerHTML = String(html`
-    <div class="page-head"><div><h1>Reports</h1><div class="sub">${tab === 'stock' ? 'Current position' : html`${date(from)} – ${date(to)}`}</div></div>
+    <div class="page-head"><div><h1>Reports</h1><div class="sub">${tab === 'distributors' ? 'What each distributor took, month by month' : tab === 'stock' ? 'Current position' : html`${date(from)} – ${date(to)}`}</div></div>
       <div class="actions no-print">
-        ${tab !== 'stock' ? html`<div class="chips" style="background:var(--hover);padding:3px;border-radius:9px">${[['30', '30 days'], ['90', '90 days'], ['180', '6 months']].map(([p, l]) => html`<a class="chip ${preset === p && !route.query.get('custom') ? 'on' : ''}" href="${`#/reports?tab=${tab}&p=${p}`}">${l}</a>`)}</div>
+        ${!['stock', 'distributors'].includes(tab) ? html`<div class="chips" style="background:var(--hover);padding:3px;border-radius:9px">${[['30', '30 days'], ['90', '90 days'], ['180', '6 months']].map(([p, l]) => html`<a class="chip ${preset === p && !route.query.get('custom') ? 'on' : ''}" href="${`#/reports?tab=${tab}&p=${p}`}">${l}</a>`)}</div>
         <input class="input sm" type="date" id="from" value="${from}" max="${to}" style="width:150px" aria-label="From"><input class="input sm" type="date" id="to" value="${to}" max="${todayStr()}" style="width:150px" aria-label="To">` : ''}
         <button class="btn" data-print>${ic('printer', 'sm')} Print</button>
       </div></div>
@@ -35,9 +36,32 @@ export async function render(el, { route }) {
   const body = el.querySelector('#rb');
   const q = `from=${from}&to=${to}`;
   if (tab === 'sales') return sales(body, await get(`/api/reports/sales?${q}`));
+  if (tab === 'distributors') return distributors(body, await get('/api/reports/distributors?months=6'), route);
   if (tab === 'production') return production(body, await get(`/api/reports/production?${q}`));
   if (tab === 'purchases') return purchases(body, await get(`/api/reports/purchases?${q}`));
   return stockRep(body, await get('/api/reports/stock'));
+}
+
+function distributors(el, r, route) {
+  const views = [['sheets', 'Sheets'], ['sqft', 'Sq ft'], ...(r.money ? [['amount', 'Value']] : [])];
+  const v = views.some(([k]) => k === route.query.get('v')) ? route.query.get('v') : 'sheets';
+  const show = (n) => (v === 'amount' ? inrShort(n) : fmt(n));
+  const total = (k) => r.rows.reduce((a, x) => a + (x.total[k] || 0), 0);
+  const names = r.months.map(monthLabel);
+  el.innerHTML = String(html`
+    ${statStrip([{ label: 'Sheets sent, 6 months', value: total('sheets'), unit: 'sheets', icon: 'boxes' }, { label: 'Square feet sold', value: total('sqft'), unit: 'sq ft', icon: 'layers' }, ...(r.money ? [{ label: 'Value before GST', value: total('amount'), unit: '₹', icon: 'trend' }] : []), { label: 'Truck loads', value: r.rows.reduce((a, x) => a + x.loads, 0), unit: '', icon: 'truck' }])}
+    <div class="card mt"><div class="card-h"><div><h3>Month by month</h3><div class="sub">Tap a distributor for the products they took</div></div>
+      <div class="right chips no-print">${views.map(([k, l]) => html`<a class="chip ${k === v ? 'on' : ''}" href="#/reports?tab=distributors&v=${k}">${l}</a>`)}</div></div><div id="dm"></div></div>
+    <div class="card mt"><div class="card-h"><div><h3>Loads by truck</h3><div class="sub">Our own trucks, last 6 months</div></div></div><div id="dt"></div></div>`);
+  mountTable(el.querySelector('#dm'), { rows: r.rows, exportName: `distributors-${v}`, paginate: false, search: false,
+    onRow: (x) => openModal({ title: x.name, cancel: 'Close', wide: true, body: html`<div class="table-wrap"><table class="t"><thead><tr><th>Product</th><th class="num">Sheets</th><th class="num">Sq ft</th>${r.money ? html`<th class="num">Value</th>` : ''}</tr></thead><tbody>${x.products.map((p) => html`<tr><td>${p.name}</td><td class="num">${fmt(p.sheets)}</td><td class="num">${fmt(p.sqft)}</td>${r.money ? html`<td class="num">${inr(p.amount)}</td>` : ''}</tr>`)}</tbody></table></div>` }),
+    columns: [{ key: 'name', label: 'Distributor', render: (x) => html`<b>${x.name}</b><div class="small muted">${x.city}</div>` },
+      ...r.months.map((m, i) => ({ key: m, label: names[i], num: true, sort: (x) => x.months[i][v], csv: (x) => x.months[i][v], render: (x) => (x.months[i][v] ? show(x.months[i][v]) : '-') })),
+      { key: 'total', label: 'Total', num: true, sort: (x) => x.total[v], csv: (x) => x.total[v], render: (x) => html`<b>${show(x.total[v])}</b>` }],
+    footer: (rs) => ['Total', ...r.months.map((m, i) => show(rs.reduce((a, x) => a + x.months[i][v], 0))), show(rs.reduce((a, x) => a + x.total[v], 0))] });
+  mountTable(el.querySelector('#dt'), { rows: r.trucks, exportName: 'loads-by-truck', paginate: false, search: false, columns: [
+    { key: 'vehicle', label: 'Truck', render: (x) => html`<b class="mono">${x.vehicle}</b><div class="small muted">${x.driver}</div>` }, { key: 'loads', label: 'Loads', num: true }, { key: 'distributors', label: 'Distributors', num: true },
+    { key: 'sheets', label: 'Sheets', num: true, render: (x) => fmt(x.sheets) }, { key: 'sqft', label: 'Sq ft', num: true, render: (x) => fmt(x.sqft) }, { key: 'last', label: 'Last load', render: (x) => date(x.last) }] });
 }
 
 function sales(el, r) {

@@ -108,3 +108,41 @@ input[list]::-webkit-calendar-picker-indicator { opacity: .35; }
   .apr-act { width: 100%; }
   .apr-act .btn { flex: 1; height: 44px; }
 }
+
+/* ---------- MD's day, trends ---------- */
+.daily { display: grid; grid-template-columns: repeat(3, 1fr); }
+.daily-i { padding: 18px 22px; color: inherit; min-width: 0; } .daily-i + .daily-i { border-left: 1px solid var(--border-soft); }
+.daily-i span { display: block; color: var(--text-3); font-size: 13px; } .daily-i b { display: block; font-size: 24px; letter-spacing: -.02em; font-weight: 600; margin: 2px 0; } .daily-i small { color: var(--text-3); font-size: 13px; }
+a.daily-i:hover { background: var(--surface-2); color: inherit; }
+.trend-now { font-size: 17px; font-variant-numeric: tabular-nums; }
+.quiet .card, .quiet .action-tile { animation: none !important; }
+@media (max-width: 760px) { .daily { grid-template-columns: 1fr; } .daily-i + .daily-i { border-left: 0; border-top: 1px solid var(--border-soft); } .daily-i { padding: 14px 18px; } }
+
+/* ---------- Tags and scanning ---------- */
+.lt-qr { display: block; width: 92px; margin: 8px 0 4px; } .lt-qr svg { display: block; width: 100%; border-radius: 6px; }
+.stack-tag { background: #fff; }
+.scan-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; margin-top: 16px; align-items: start; }
+.scan-view { position: relative; aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; background: #18181b; }
+.scan-view video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.scan-idle { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; color: #d4d4d8; } .scan-idle svg.lg { width: 46px; height: 46px; }
+.scan-view.on .scan-idle { display: none; }
+.scan-line { display: none; position: absolute; left: 14%; right: 14%; top: 50%; height: 2px; background: #f97316; }
+.scan-view.on .scan-line { display: block; }
+@media (prefers-reduced-motion: no-preference) { .scan-view.on .scan-line { animation: scanLine 1.8s ease-in-out infinite alternate; } }
+@keyframes scanLine { from { transform: translateY(-90px); } to { transform: translateY(90px); } }
+.scan-form { margin-top: 16px; } .scan-form label { display: block; font-weight: 500; margin-bottom: 6px; } .scan-form > div { display: flex; gap: 8px; } .scan-form .input { flex: 1; min-width: 0; }
+.scan-try { margin-top: 10px; min-height: 20px; } .linkish { border: 0; background: none; color: var(--brand); cursor: pointer; padding: 4px; text-decoration: underline; text-underline-offset: 3px; }
+.scan-act { margin-top: 16px; } .scan-act > span { display: block; font-weight: 500; margin-bottom: 8px; }
+.scan-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; } .scan-btns:empty { display: none; }
+@media (max-width: 860px) { .scan-grid, .msg-grid { grid-template-columns: 1fr !important; } }
+
+/* ---------- Messages ---------- */
+.note-strip { display: flex; gap: 10px; align-items: center; padding: 11px 14px; margin-bottom: 14px; border-radius: 12px; background: var(--info-bg); color: #1e40af; }
+.msg-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px; align-items: start; }
+.rules { display: grid; gap: 4px; }
+.rule { display: grid; grid-template-columns: 38px 1fr auto; gap: 12px; align-items: center; padding: 12px 8px; border: 0; border-radius: 10px; background: none; text-align: left; cursor: pointer; transition: background .15s; } .rule:not([disabled]):hover { background: var(--hover); } .rule[disabled] { cursor: default; }
+.rule b { display: block; font-weight: 600; } .rule small { color: var(--text-3); font-size: 13px; } .rule-ic { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: var(--brand-50); color: var(--brand); }
+.msgs { display: grid; gap: 12px; max-height: 640px; overflow: auto; }
+.msg { max-width: 480px; padding: 11px 14px; border-radius: 12px; background: var(--hover); } .msg.wa { background: #e7f7e3; }
+.msg header { display: flex; gap: 8px; align-items: baseline; font-size: 13px; } .msg header span, .msg time, .msg footer { color: #5b5b63; font-size: 12.5px; } .msg time { margin-left: auto; white-space: nowrap; } .msg p { margin: 5px 0; white-space: pre-line; }
+@media print { .rules, .chips { display: none; } }

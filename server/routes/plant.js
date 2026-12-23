@@ -2,6 +2,7 @@
 /** Stores (glue, spares, safety items), twice-weekly stock counts, and Tally export. */
 const store = require('../db');
 const audit = require('../services/audit');
+const auto = require('../services/automation');
 const stock = require('../services/stock');
 const { HttpError, nowTs, today, round2, round0, addDays, dow, sum } = require('../util');
 const { num, str, find, maps, userName } = require('./helpers');
@@ -125,6 +126,7 @@ module.exports = function register(r) {
     const pb = store.nextNo('PB', 'PB');
     db.purchaseBills.push({ id: pb, no: pb, date: t, supplierId: null, party: vendor, kind: 'Stores', gateEntryId: null, supplierBillNo: billNo, description: `Stores: ${names.join(', ')}`, taxable, gst, total: taxable + gst, dueDate: addDays(t, 30) });
     audit.log(user, 'create', 'Store purchase', pb, `${names.length} item(s) from ${vendor} — ₹${taxable.toLocaleString('en-IN')} + GST`);
+    auto.after(user);
     store.save();
     return { billId: pb, taxable, gst, total: taxable + gst };
   });
@@ -140,6 +142,7 @@ module.exports = function register(r) {
     const row = { id: no, no, date: today(), ts: nowTs(), itemId: it.id, type: 'OUT', qty, rate: it.rate, amount: round0(qty * it.rate), party: to, userId: user.id, note: str(body.note, 'Note', { required: false, max: 160 }) || `Issued to ${to}` };
     db.storeTxns.push(row);
     audit.log(user, 'create', 'Store issue', no, `${qty} ${it.unit} ${it.name} → ${to}`);
+    auto.after(user);
     store.save();
     return { ...row, left: round2(have - qty) };
   });
@@ -204,7 +207,7 @@ module.exports = function register(r) {
     const oldest = [...p.sales, ...p.receipts, ...p.purchases].reduce((a, x) => (!a || x.date < a ? x.date : a), null);
     return {
       ledgers: ledgers(), pending: { sales: p.sales.length, receipts: p.receipts.length, purchases: p.purchases.length, salesValue: round0(sum(p.sales, (x) => x.total)), oldest },
-      exports: (db.tallyExports || []).slice().reverse().map((x) => ({ ...x, user: userName(U, x.userId) })),
+      exports: (db.tallyExports || []).slice().reverse().map((x) => ({ ...x, user: userName(U, x.userId) })), auto: auto.settings().tally,
     };
   });
   r.post('/api/tally/export', 'tally.export', ({ body, user }) => {

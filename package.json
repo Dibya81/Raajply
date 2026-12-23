@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node server/server.js",
     "seed": "node server/seed.js",
-    "test": "node --test tests/cft.test.js tests/api.test.js",
+    "test": "node --test tests/cft.test.js tests/api.test.js tests/pro.test.js",
     "test:cloud": "firebase emulators:exec --only auth,firestore --project demo-raajply \"node --test tests/cloud.test.js\""
   },
   "license": "UNLICENSED",

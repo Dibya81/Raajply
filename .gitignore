@@ -6,3 +6,5 @@ node_modules/
 .env*
 .firebase/
 *-debug.log
+brag-output/
+_archive/

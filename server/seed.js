@@ -63,7 +63,7 @@ function generate(opts = {}) {
     gateEntries: [], logs: [], purchaseBills: [], supplierPayments: [],
     workOrders: [], stockLedger: [], orders: [], dispatches: [], invoices: [], receipts: [], expenses: [],
     storeItems: [], storeTxns: [], stockCounts: [], tallyExports: [],
-    approvals: [], audit: [], contra: [], enquiries: [], counters: {},
+    approvals: [], audit: [], contra: [], enquiries: [], messages: [], counters: {},
   };
   const SP = Object.fromEntries(db.species.map((s) => [s.id, s]));
   // Peeler logs. Farm teak is smaller; imported pine logs are long and straight.
@@ -509,6 +509,11 @@ function generate(opts = {}) {
   db.stockLedger.forEach((r) => { r.ref = fixRef(r.ref); });
   db.audit.forEach((a) => { a.entityId = fixRef(a.entityId); a.summary = fixRef(a.summary); });
 
+  // A size nobody has ordered: shows up in the stock review as "No sales in 90 days"
+  const mr6 = db.products.find((p) => p.id === 'MR-06');
+  db.products.splice(db.products.indexOf(mr6) + 1, 0, { ...mr6, id: 'MR-06-7', sku: 'RP-MR-06-7', name: 'Commercial MR plywood 6 mm, 7 × 4', size: '7 ft × 4 ft × 6 mm', sqftPerSheet: 28, cftPerUnit: round2((28 * 6) / 304.8), reorder: 0 });
+  db.stockLedger.push({ ...db.stockLedger.find((x) => x.itemType === 'product'), itemId: 'MR-06-7', qty: 140, location: mr6.location, unit: 'Sheet', ts: `${START} 08:00`, date: START, type: 'OPENING', ref: 'OPENING', refType: 'opening', note: 'Opening stock' });
+
   db.stockLedger.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
   db.stockLedger.forEach((r, i) => { r.id = `STK-${String(i + 1).padStart(6, '0')}`; });
   db.counters.STK = db.stockLedger.length;
@@ -531,6 +536,32 @@ function generate(opts = {}) {
     const id = next('ENQ', 'ENQ');
     db.enquiries.push({ id, no: id, ts: `${addDays(END, -ago)} ${hhmm(10, 18)}`, name, business, city, phone: `+91 9${digits(9)}`, interest, message, status, source: 'Website' });
   });
+  const lowSheets = () => {
+    const have = {};
+    for (const x of db.stockLedger) if (x.itemType === 'product') have[x.itemId] = (have[x.itemId] || 0) + x.qty;
+    for (const o of db.orders) if (['Pending approval', 'Approved', 'On hold (credit)'].includes(o.status)) for (const l of o.lines) have[l.productId] = (have[l.productId] || 0) - l.qty;
+    return db.products.filter((p) => p.reorder && (have[p.id] || 0) < p.reorder).map((p) => `p:${p.id}`);
+  };
+  // Messages the system would have sent: SMS for recent loads, a WhatsApp alert when supplies ran low
+  const msgs = [];
+  for (const x of db.dispatches.filter((d) => d.date > addDays(END, -21))) {
+    const d = db.distributors.find((y) => y.id === x.distributorId), v = db.invoices.find((y) => y.id === x.invoiceId);
+    const n = v.lines.filter((l) => l.unit === 'Sheet').reduce((q, l) => q + l.qty, 0);
+    msgs.push({ ts: x.ts, date: x.date, channel: 'SMS', to: d.name, phone: d.phone, kind: 'Dispatch', ref: x.no, text: `Raajply: ${n.toLocaleString('en-IN')} plywood sheets have left Magadi on truck ${x.vehicle}. Driver ${x.driver.replace(' · ', ' ')}. Invoice ${v.no}, Rs ${v.total.toLocaleString('en-IN')}.` });
+  }
+  const left = {}, wasLow = {}, buyer = db.users.find((u) => u.role === 'accounts');
+  for (const x of db.storeTxns.slice().sort((p, q) => (p.ts < q.ts ? -1 : p.ts > q.ts ? 1 : 0))) {
+    const it = db.storeItems.find((y) => y.id === x.itemId);
+    left[it.id] = round2((left[it.id] || 0) + (x.type === 'IN' ? x.qty : -x.qty));
+    const low = left[it.id] < it.reorder;
+    if (low && !wasLow[it.id] && x.date > addDays(END, -45)) msgs.push({ ts: x.ts, date: x.date, channel: 'WhatsApp', to: buyer.name, phone: buyer.phone, kind: 'Low stock', ref: it.id, text: `Raajply low stock\n${it.name.split(' (')[0]}: ${left[it.id].toLocaleString('en-IN')} ${it.unit} left, reorder at ${it.reorder.toLocaleString('en-IN')}` });
+    wasLow[it.id] = low;
+  }
+  const short = lowSheets().map((k) => db.products.find((p) => `p:${p.id}` === k)), maker = db.users.find((u) => u.role === 'production');
+  const lastMove = db.stockLedger[db.stockLedger.length - 1];
+  if (short.length) msgs.push({ ts: lastMove.ts, date: lastMove.date, channel: 'WhatsApp', to: maker.name, phone: maker.phone, kind: 'Low stock', ref: '', text: `Raajply low stock\n${short.map((p) => `${p.name}: below the reorder level of ${p.reorder.toLocaleString('en-IN')} sheets`).join('\n')}` });
+  msgs.sort((p, q) => (p.ts < q.ts ? -1 : 1)).forEach((x) => { const id = next('MSG', 'MSG'); db.messages.push({ id, no: id, ...x, status: 'Demo' }); });
+  db.company.automation = { whatsapp: true, sms: true, tally: false, alerted: [...Object.keys(wasLow).filter((k) => wasLow[k]).map((k) => `s:${k}`), ...lowSheets()] };
   db.audit.sort((a, b) => (a.ts < b.ts ? -1 : 1));
   return db;
 }

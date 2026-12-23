@@ -1,206 +1,277 @@
-// Demo sign-in: three glass role buttons over a living, warm scene with a real-texture 3D plywood stack.
+// Sign-in. Form on one side, one photograph of plywood on the other.
+// Live system: staff email and password. Demo: pick a role, no password.
 import { api } from '../api.js';
 import { config, signIn, sendPasswordLink, endSession } from '../session.js';
 import { html, raw, ic, toast } from '../ui.js';
 import { startSession, rerender } from '../app.js';
 import { sfx, soundOn, setSound } from '../sound.js';
-import { woodSplit } from '../woodsplit.js';
 
+const P = '/img/photos/';
 const ROLES = [
-  { role: 'owner', tone: 'md', icon: 'sparkle', title: 'Managing Director', sub: 'Whole company view', turn: -16 },
-  { role: 'accounts', tone: 'acc', icon: 'receipt', title: 'Accounts', sub: 'Sales, GST & Tally', turn: 0 },
-  { role: 'production', tone: 'prod', icon: 'factory', title: 'Production', sub: 'Logs to sheets', turn: 16 },
+  { role: 'owner', icon: 'sparkle', title: 'Managing Director', photo: 0 },
+  { role: 'accounts', icon: 'receipt', title: 'Accounts', photo: 1 },
+  { role: 'production', icon: 'factory', title: 'Production', photo: 2 },
 ];
-// Face veneers (real wood photographs), top sheet first
-const FACES = ['teak', 'okoume', 'birch', 'pine', 'mahogany'];
+// Finished plywood, the stack in the godown, logs in the yard
+const PHOTOS = ['1700973408133-b45276ec8feb', '1690768162439-7ca7a1813038', '1681916788614-45fb6d1d2fd4'].map((x) => P + x);
+const SHEETS = 6; // a new photo arrives as separate sheets that press together into one
+const HOLD = 4800; // how long each photo stays
+const EASE = 'cubic-bezier(.76, 0, .24, 1)';
 const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const plain = (ex) => (ex instanceof TypeError ? 'No connection. Please check the internet and try again.' : ex.message);
 
-const sheet = (i, face) => `<div class="ply" style="--i:${i};--n:${FACES.length - 1 - i};--face:url(/img/woods/wood-${face}.jpg)"><i class="f top"></i><i class="f bottom"></i><i class="f front"></i><i class="f back"></i><i class="f right"></i><i class="f left"></i></div>`;
-const dust = () => Array.from({ length: 16 }, (_, i) => `<i style="--x:${(i * 37) % 100}%;--d:${10 + (i % 5) * 2.6}s;--del:${-(i * 1.9)}s;--s:${1.5 + (i % 3) * 1.2}px;--z:${0.4 + (i % 4) * 0.35}"></i>`).join('');
+let shown = 0; // the photo on screen
+const photo = (n, cls = '') => `<img class="${cls}" src="${PHOTOS[n]}.jpg" alt="">`;
+const sheets = (n) => Array.from({ length: SHEETS }, (_, i) => `<i style="--i:${i}">${photo(n)}</i>`).join('');
+
+const field = ({ name, label, type, autocomplete, mode, extra = '' }) => `
+  <div class="si-field" data-field="${name}">
+    <label for="si-${name}">${label}</label>
+    <div class="si-input">
+      <input id="si-${name}" name="${name}" type="${type}" autocomplete="${autocomplete}" ${mode ? `inputmode="${mode}"` : ''} autocapitalize="none" spellcheck="false" aria-describedby="si-${name}-note">
+      ${extra}
+    </div>
+    <p class="si-note" id="si-${name}-note" aria-live="polite"></p>
+  </div>`;
+
+const button = (label) => html`<button class="si-go" type="submit"><span class="si-go-label">${label}</span><span class="si-go-icon" aria-hidden="true">${ic('arrowRight', 'sm')}<i class="si-spin"></i>${ic('check', 'sm')}</span></button>`;
+
+const liveForm = () => html`
+  <form id="signin" class="si-form" novalidate>
+    ${raw(field({ name: 'email', label: 'Email', type: 'email', autocomplete: 'username', mode: 'email' }))}
+    <div class="si-fold" id="passFold"><div>
+      ${raw(field({ name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password', extra: `<button type="button" class="si-eye" id="eye" aria-label="Show password" aria-pressed="false">${ic('eye')}<i></i></button>` }))}
+    </div></div>
+    <p class="si-msg" id="msg" role="alert"></p>
+    ${button('Sign in')}
+    <button class="si-link" type="button" id="mode">First time here, or forgot your password?</button>
+  </form>`;
+
+const demoRoles = () => html`
+  <form id="demo" class="si-form">
+    <fieldset class="si-roles"><legend class="si-hide">Role</legend>
+      ${ROLES.map((r, i) => html`<label class="si-role"><input type="radio" name="role" value="${r.role}" ${i === 0 ? raw('checked') : ''}><span class="si-role-ic">${ic(r.icon)}</span><b>${r.title}</b><span class="si-dot">${ic('check', 'sm')}</span></label>`)}
+    </fieldset>
+    ${button('Enter')}
+  </form>`;
+
+function shell(title, sub, body) {
+  return String(html`
+  <div class="si">
+    <div class="si-side">
+      <header class="si-head">
+        <a class="si-brand" href="/" aria-label="Raajply website"><img src="/img/brand/raajply-emblem.png" alt="" width="46" height="44"><img src="/img/brand/raajply-wordmark.png" alt="Raajply" width="106" height="32"></a>
+      </header>
+      <main class="si-main">
+        <h1 id="title">${title}</h1>
+        <p class="si-sub" id="sub">${sub}</p>
+        ${body}
+      </main>
+      <footer class="si-foot">
+        <a class="si-quiet" href="/">${ic('chevronLeft', 'sm')}Back to website</a>
+        <button type="button" class="si-quiet" id="sound" aria-pressed="${soundOn()}">${ic('bell', 'sm')}<span>${soundOn() ? 'Sound on' : 'Sound off'}</span></button>
+      </footer>
+    </div>
+    <div class="si-photo" id="photo" aria-hidden="true"><div class="si-photo-in">${raw(photo(0, 'si-whole'))}${raw(sheets(0))}<b class="si-sweep"></b></div></div>
+  </div>`);
+}
+
+/** The photograph grows to fill the screen, the app is drawn behind it, then it lifts away. */
+function curtain(from) {
+  if (reduce()) return { covered: Promise.resolve(), lift: async () => {} };
+  const r = from.getBoundingClientRect();
+  const el = document.createElement('div');
+  el.className = 'si-curtain';
+  el.innerHTML = photo(shown);
+  document.body.appendChild(el);
+  const inset = `inset(${Math.max(0, r.top)}px ${Math.max(0, innerWidth - r.right)}px ${Math.max(0, innerHeight - r.bottom)}px ${Math.max(0, r.left)}px round 20px)`;
+  const grow = el.animate([{ clipPath: inset }, { clipPath: 'inset(0px 0px 0px 0px round 0px)' }], { duration: 620, easing: EASE, fill: 'forwards' });
+  return {
+    covered: grow.finished,
+    lift: async () => {
+      try { await el.animate([{ clipPath: 'inset(0px 0px 0px 0px)' }, { clipPath: 'inset(0px 0px 100% 0px)' }], { duration: 680, easing: EASE, fill: 'forwards' }).finished; } finally { el.remove(); }
+    },
+    drop: () => el.remove(),
+  };
+}
+
+/** Everything after the person is accepted: tick, photograph, dashboard. */
+async function enter(root, btn, token) {
+  btn.classList.remove('busy'); btn.classList.add('done');
+  sfx('login');
+  const starting = startSession(token);
+  starting.catch(() => {}); // reported below, after the tick
+  await wait(reduce() ? 0 : 380);
+  const c = curtain(root.querySelector('#photo'));
+  try {
+    await Promise.all([c.covered, starting]);
+    location.hash = '#/dashboard';
+    await rerender();
+  } catch (e) { c.drop?.(); throw e; }
+  await c.lift();
+}
 
 export async function render(root) {
   let live;
-  try { live = (await config()).signIn === 'firebase'; } catch (e) { root.innerHTML = String(html`<div class="lg2"><main class="lg2-fg"><section class="lg2-panel"><h1 class="lg2-h">Can't connect</h1><p class="lg2-note">${e.message}</p></section></main></div>`); return; }
-  root.innerHTML = String(html`
-  <div class="lg2" data-state="idle">
-    <div class="lg2-bg" aria-hidden="true">
-      <img class="lg2-photo" src="/img/photos/1634672652995-ee7525bce595-900.jpg" alt="">
-      <div class="lg2-grade"></div>
-      <div class="lg2-aurora"><i class="a1"></i><i class="a2"></i><i class="a3"></i></div>
-      <div class="lg2-rays"></div>
-      <div class="lg2-scene"><div class="lg2-stage" id="stage"><div class="lg2-spin">
-        <div class="lg2-floor"></div>
-        ${raw(FACES.map((f, i) => sheet(i, f)).join(''))}
-      </div></div></div>
-      <div class="lg2-spot"></div>
-      <div class="lg2-dust">${raw(dust())}</div>
-      <div class="lg2-grain"></div>
-      <div class="lg2-vig"></div>
-    </div>
-    <main class="lg2-fg">
-      <header class="lg2-head">
-        <div class="lg2-brand"><img src="/img/logo-mark.svg" alt="" width="30" height="30"><span>Raajply</span></div>
-        ${live ? '' : html`<span class="lg2-chip"><i></i>Demo · no password</span>`}
-      </header>
-      <section class="lg2-panel">
-        <div class="lg2-kicker">Plywood ERP · Magadi</div>
-        <h1 class="lg2-h">${live ? 'Staff sign in' : 'Choose your desk'}</h1>
-        ${live ? html`<form class="lg2-form" id="signin" novalidate>
-          <label>Email<input name="email" type="email" autocomplete="username" inputmode="email" required></label>
-          <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-          <p class="lg2-msg" id="msg" role="alert"></p>
-          <button class="lg2-submit" type="submit">Sign in</button>
-          <button class="lg2-link" type="button" id="forgot">First time here, or forgot your password?</button>
-        </form>` : ''}
-        <div class="lg2-roles" id="roles" ${live ? 'hidden' : ''}>
-          ${(live ? [] : ROLES).map((r, i) => html`
-          <button type="button" class="lg2-btn tone-${r.tone}" data-role="${r.role}" data-tone="${r.tone}" data-turn="${r.turn}" style="--i:${i}">
-            <span class="lb-sheen"></span>
-            <span class="lb-ic">${ic(r.icon)}</span>
-            <span class="lb-t"><b>${r.title}</b><small>${r.sub}</small></span>
-            <span class="lb-go">${ic('arrowRight', 'sm')}<span class="lb-spin"></span></span>
-          </button>`)}
-        </div>
-      </section>
-      <footer class="lg2-foot">
-        <a href="/">${ic('chevronLeft', 'sm')}Website</a>
-        <button type="button" id="lpSound" aria-pressed="${soundOn()}" aria-label="Toggle sounds">${ic('bell', 'sm')}<span>${soundOn() ? 'Sound on' : 'Sound off'}</span></button>
-      </footer>
-    </main>
-  </div>`);
+  try { live = (await config()).signIn === 'firebase'; } catch (e) {
+    root.innerHTML = shell("Can't connect", plain(e), html`<button class="si-go" type="button" id="retry"><span class="si-go-label">Try again</span></button>`);
+    wire(root);
+    root.querySelector('#retry').addEventListener('click', () => render(root));
+    return;
+  }
+  root.innerHTML = live
+    ? shell('Sign in', 'Use your Raajply staff email.', liveForm())
+    : shell('Welcome', 'Choose your role to continue.', demoRoles());
+  wire(root);
+  const show = slideshow(root);
+  if (live) wireForm(root); else wireRoles(root, show);
+}
 
-  const lg = root.querySelector('.lg2');
-  const stage = root.querySelector('#stage');
-  const roles = root.querySelector('#roles');
+/** Shared behaviour: light that follows the pointer, a small drift on the photo, the sound switch. */
+function wire(root) {
+  const page = root.querySelector('.si');
+  page.addEventListener('pointermove', (e) => {
+    const b = e.target.closest?.('.si-go, .si-role');
+    if (b) { const r = b.getBoundingClientRect(); b.style.setProperty('--x', `${e.clientX - r.left}px`); b.style.setProperty('--y', `${e.clientY - r.top}px`); }
+    if (e.pointerType === 'mouse' && !reduce()) { page.style.setProperty('--dx', (e.clientX / innerWidth - 0.5).toFixed(3)); page.style.setProperty('--dy', (e.clientY / innerHeight - 0.5).toFixed(3)); }
+  }, { passive: true });
+  const s = root.querySelector('#sound');
+  s.addEventListener('click', () => { setSound(!soundOn()); s.setAttribute('aria-pressed', String(soundOn())); s.querySelector('span').textContent = soundOn() ? 'Sound on' : 'Sound off'; });
+}
+
+/** Photos change by themselves; choosing a role jumps to the photo for that role. */
+function slideshow(root) {
+  const box = root.querySelector('.si-photo-in');
+  let timer = 0, moving = false, wanted = null;
+  shown = 0;
+  const next = () => { clearTimeout(timer); if (!reduce()) timer = setTimeout(() => { if (!box.isConnected) return; if (document.hidden) next(); else show((shown + 1) % PHOTOS.length); }, HOLD); };
+  async function show(n) {
+    if (moving) { wanted = n; return; }
+    if (n === shown) { next(); return; }
+    moving = true; clearTimeout(timer);
+    const img = new Image(); img.src = `${PHOTOS[n]}.jpg`;
+    try { await img.decode(); } catch { moving = false; next(); return; }
+    if (!box.isConnected) return;
+    shown = n;
+    const old = box.querySelector('.si-whole');
+    const fresh = document.createElement('div');
+    fresh.className = 'si-new'; fresh.innerHTML = sheets(n);
+    if (!reduce()) { box.append(fresh); box.classList.remove('swept'); void box.offsetWidth; box.classList.add('swept'); await wait(1250); }
+    old.insertAdjacentHTML('afterend', photo(n, 'si-whole late')); old.remove(); fresh.remove();
+    moving = false;
+    if (wanted !== null) { const w = wanted; wanted = null; show(w); } else next();
+  }
+  PHOTOS.slice(1).forEach((p) => { new Image().src = `${p}.jpg`; });
+  next();
+  return show;
+}
+
+function wireRoles(root, show) {
+  const form = root.querySelector('#demo'), go = form.querySelector('.si-go'), label = go.querySelector('.si-go-label');
   let busy = false;
-
-  // Scene parallax + cursor spotlight (one rAF loop, eased)
-  let tx = 0, ty = 0, cx = 0, cy = 0, raf = 0;
-  const loop = () => {
-    cx += (tx - cx) * 0.07; cy += (ty - cy) * 0.07;
-    stage.style.setProperty('--rx', `${(-cy * 6).toFixed(2)}deg`);
-    stage.style.setProperty('--ry', `${(cx * 9).toFixed(2)}deg`);
-    lg.style.setProperty('--px', cx.toFixed(3));
-    lg.style.setProperty('--py', cy.toFixed(3));
-    raf = Math.abs(tx - cx) > 0.001 || Math.abs(ty - cy) > 0.001 ? requestAnimationFrame(loop) : 0;
-  };
-  const aim = (x, y) => { tx = Math.max(-1, Math.min(1, x)); ty = Math.max(-1, Math.min(1, y)); if (!raf && !reduce()) raf = requestAnimationFrame(loop); };
-  const onMove = (e) => {
-    lg.style.setProperty('--mx', `${e.clientX}px`);
-    lg.style.setProperty('--my', `${e.clientY}px`);
-    aim((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1);
-  };
-  const onTilt = (e) => { if (e.gamma != null) aim(e.gamma / 30, (e.beta - 45) / 30); };
-  window.addEventListener('pointermove', onMove, { passive: true });
-  window.addEventListener('deviceorientation', onTilt, { passive: true });
-  const cleanup = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('deviceorientation', onTilt); cancelAnimationFrame(raf); };
-  window.addEventListener('hashchange', cleanup, { once: true });
-
-  // Glass buttons: pointer tilt, following specular sheen, magnetic arrow
-  const focusRole = (b) => {
+  const pick = () => ROLES.find((r) => r.role === form.elements.role.value);
+  form.addEventListener('change', () => { sfx('select'); show(pick().photo); });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
     if (busy) return;
-    if (!b) { delete lg.dataset.tone; stage.style.setProperty('--turn', '0deg'); return; }
-    if (lg.dataset.tone !== b.dataset.tone) sfx('hover');
-    lg.dataset.tone = b.dataset.tone;
-    stage.style.setProperty('--turn', `${b.dataset.turn}deg`);
-  };
-  roles.querySelectorAll('.lg2-btn').forEach((b) => {
-    const move = (e) => {
-      const r = b.getBoundingClientRect();
-      const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-      b.style.setProperty('--sx', `${(x * 100).toFixed(1)}%`);
-      b.style.setProperty('--sy', `${(y * 100).toFixed(1)}%`);
-      if (!reduce()) {
-        b.style.setProperty('--tiltX', `${((0.5 - y) * 9).toFixed(2)}deg`);
-        b.style.setProperty('--tiltY', `${((x - 0.5) * 9).toFixed(2)}deg`);
-        b.style.setProperty('--magX', `${((x - 0.5) * 10).toFixed(1)}px`);
-        b.style.setProperty('--magY', `${((y - 0.5) * 8).toFixed(1)}px`);
-      }
-    };
-    const reset = () => { ['--tiltX', '--tiltY', '--magX', '--magY'].forEach((k) => b.style.removeProperty(k)); b.classList.remove('hot'); };
-    b.addEventListener('pointerenter', (e) => { b.classList.add('hot'); move(e); focusRole(b); });
-    b.addEventListener('pointermove', move);
-    b.addEventListener('pointerleave', reset);
-    b.addEventListener('pointercancel', reset);
-    b.addEventListener('focus', () => focusRole(b));
-    b.addEventListener('pointerdown', (e) => {
-      const r = b.getBoundingClientRect();
-      const s = document.createElement('span');
-      s.className = 'lb-ripple';
-      s.style.left = `${e.clientX - r.left}px`; s.style.top = `${e.clientY - r.top}px`;
-      b.appendChild(s); setTimeout(() => s.remove(), 700);
-    });
-  });
-  roles.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') focusRole(null); });
-
-  roles.addEventListener('click', async (e) => {
-    const b = e.target.closest('.lg2-btn');
-    if (!b || busy) return;
-    focusRole(b);
-    busy = true;
-    sfx('select');
-    b.classList.add('loading');
-    roles.classList.add('busy');
+    busy = true; go.classList.add('busy'); form.classList.add('locked'); label.textContent = 'Opening';
     try {
-      const [r] = await Promise.all([
-        api('/api/auth/demo-login', { method: 'POST', body: { role: b.dataset.role } }),
-        new Promise((ok) => setTimeout(ok, 320)),
-      ]);
-      lg.dataset.state = 'press';
-      const br = b.getBoundingClientRect();
-      const split = woodSplit({ x: br.left + br.width / 2, y: br.top + br.height / 2 });
-      await Promise.all([split.covered, startSession(r.token)]);
-      cleanup();
-      location.hash = '#/dashboard';
-      await rerender();                 // the dashboard is drawn underneath the wooden panel
-      sfx('login');
-      await split.burst();              // …and the panel shatters to reveal it
-      toast(`Welcome, ${r.user.name} — you're in as ${r.user.roleName}`);
+      const r = await api('/api/auth/demo-login', { method: 'POST', body: { role: pick().role } });
+      label.textContent = 'Welcome';
+      await enter(root, go, r.token);
+      toast(`Welcome, ${r.user.name}`);
     } catch (ex) {
-      busy = false;
-      b.classList.remove('loading'); roles.classList.remove('busy');
-      lg.dataset.state = 'idle';
-      toast(ex.message, 'bad');
+      busy = false; go.classList.remove('busy', 'done'); form.classList.remove('locked'); label.textContent = 'Enter';
+      toast(plain(ex), 'bad');
     }
   });
+}
 
+function wireForm(root) {
   const form = root.querySelector('#signin');
-  if (form) {
-    const msg = root.querySelector('#msg');
-    const say = (t, good) => { msg.textContent = t; msg.classList.toggle('good', !!good); };
-    const btn = form.querySelector('.lg2-submit');
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (busy) return;
-      busy = true; btn.disabled = true; btn.textContent = 'Signing in…'; say('');
-      try {
-        await signIn(form.email.value.trim(), form.password.value);
-        const r = await api('/api/auth/session', { method: 'POST' });
-        const br = btn.getBoundingClientRect();
-        const split = woodSplit({ x: br.left + br.width / 2, y: br.top + br.height / 2 });
-        await Promise.all([split.covered, startSession()]);
-        cleanup();
-        location.hash = '#/dashboard';
-        await rerender();
-        sfx('login');
-        await split.burst();
-        toast(`Welcome, ${r.user.name}`);
-      } catch (ex) {
-        endSession();
-        busy = false; btn.disabled = false; btn.textContent = 'Sign in';
-        say(ex.message);
-      }
-    });
-    root.querySelector('#forgot').addEventListener('click', async () => {
-      const email = form.email.value.trim();
-      if (!email) { say('Type your email above first, then tap this again.'); form.email.focus(); return; }
-      try { await sendPasswordLink(email); say('If this email has an account, a link to choose a password is on its way. Check spam too.', true); } catch (ex) { say(ex.message); }
-    });
-  }
+  const go = form.querySelector('.si-go');
+  const label = go.querySelector('.si-go-label');
+  const msg = form.querySelector('#msg');
+  const mode = form.querySelector('#mode');
+  const fold = form.querySelector('#passFold');
+  const eye = form.querySelector('#eye');
+  const { email, password } = form.elements;
+  let busy = false, linking = false;
 
-  root.querySelector('#lpSound').addEventListener('click', (e) => {
-    const on = !soundOn(); setSound(on);
-    e.currentTarget.setAttribute('aria-pressed', String(on));
-    e.currentTarget.querySelector('span').textContent = on ? 'Sound on' : 'Sound off';
+  const say = (t, good = false) => { msg.textContent = t; msg.classList.toggle('good', good); };
+  const note = (input, t, bad = true) => {
+    const f = input.closest('.si-field');
+    f.classList.toggle('bad', !!t && bad);
+    if (t && bad) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+    f.querySelector('.si-note').textContent = t;
+  };
+  const emailProblem = () => {
+    const v = email.value.trim();
+    return !v ? 'Enter your email' : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? '' : 'This email looks incomplete';
+  };
+  const setBusy = (on, text) => { busy = on; go.classList.toggle('busy', on); go.setAttribute('aria-busy', String(on)); form.classList.toggle('locked', on); if (text) label.textContent = text; };
+  const nudge = () => { if (!reduce()) go.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(-2px)' }, { transform: 'translateX(0)' }], { duration: 280, easing: 'ease-out' }); sfx('error'); };
+
+  // Problems show when leaving a field and clear while typing
+  email.addEventListener('blur', () => { if (email.value.trim()) note(email, emailProblem()); });
+  email.addEventListener('input', () => { note(email, ''); say(''); });
+  password.addEventListener('input', () => { if (password.getAttribute('aria-invalid')) note(password, ''); say(''); });
+  const caps = (e) => { if (e.getModifierState && !password.getAttribute('aria-invalid')) note(password, e.getModifierState('CapsLock') ? 'Caps Lock is on' : '', false); };
+  password.addEventListener('keydown', caps);
+  password.addEventListener('keyup', caps);
+  password.addEventListener('blur', () => { if (!password.getAttribute('aria-invalid')) note(password, ''); });
+
+  eye.addEventListener('click', () => {
+    const show = password.type === 'password';
+    password.type = show ? 'text' : 'password';
+    eye.setAttribute('aria-pressed', String(show)); eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    sfx('tap'); password.focus();
   });
+
+  const setMode = (on) => {
+    linking = on;
+    fold.classList.toggle('shut', on); fold.inert = on;
+    root.querySelector('#title').textContent = on ? 'Get a password link' : 'Sign in';
+    root.querySelector('#sub').textContent = on ? "We'll email you a link to choose your password." : 'Use your Raajply staff email.';
+    label.textContent = on ? 'Email me the link' : 'Sign in';
+    mode.textContent = on ? 'Back to sign in' : 'First time here, or forgot your password?';
+    say(''); note(email, ''); note(password, '');
+  };
+  mode.addEventListener('click', () => { if (busy) return; sfx('tap'); setMode(!linking); email.focus(); });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    say('');
+    const bad = emailProblem();
+    note(email, bad);
+    const noPass = !linking && !password.value;
+    note(password, noPass ? 'Enter your password' : '');
+    if (bad || noPass) { nudge(); (bad ? email : password).focus(); return; }
+    if (linking) {
+      setBusy(true, 'Sending');
+      try {
+        await sendPasswordLink(email.value.trim());
+        say('If this email has an account, a link is on its way. Check your spam folder too.', true); sfx('success');
+      } catch (ex) { say(plain(ex)); nudge(); }
+      setBusy(false, 'Email me the link');
+      return;
+    }
+    setBusy(true, 'Signing in');
+    try {
+      await signIn(email.value.trim(), password.value);
+      const r = await api('/api/auth/session', { method: 'POST' });
+      label.textContent = 'Welcome';
+      await enter(root, go);
+      toast(`Welcome, ${r.user.name}`);
+    } catch (ex) {
+      endSession();
+      go.classList.remove('done');
+      setBusy(false, 'Sign in');
+      say(plain(ex)); nudge();
+      password.focus(); password.select();
+    }
+  });
+  if (matchMedia('(hover: hover)').matches) email.focus({ preventScroll: true });
 }

@@ -1,6 +1,7 @@
 'use strict';
 const store = require('../db');
 const audit = require('../services/audit');
+const auto = require('../services/automation');
 const stock = require('../services/stock');
 const { HttpError, nowTs, today, round2, round0, hoppusCft, addDays, daysBetween, sum } = require('../util');
 const { num, str, find, maps, userName } = require('./helpers');
@@ -75,6 +76,7 @@ module.exports = function register(r) {
     db.purchaseBills.push({ id: billNo, no: billNo, date: t, supplierId: sup.id, kind: imp ? 'Logs — import' : 'Logs — farmer', gateEntryId: no, supplierBillNo: ge.supplierBillNo, description: `${ge.logCount} ${sp.name} logs · ${ge.totalCft} CFT @ ₹${rate}${imp ? ` · ${sup.country} · ${billOfEntry}` : ''}`, taxable: ge.amount, gst, total: ge.amount + gst, dueDate: addDays(t, sup.paymentDays || 15) });
     stock.post({ ts, date: t, type: 'GRN', itemType: 'log', itemId: sp.id, qty: ge.totalCft, unit: 'CFT', location: 'YARD', ref: no, refType: 'gateEntry', userId: user.id, note: `${ge.logCount} logs from ${sup.name}` });
     audit.log(user, 'create', 'Log arrival', no, `${ge.logCount} ${sp.name} logs, ${ge.totalCft} CFT from ${sup.name}${imp ? ` (${sup.country}${container ? `, container ${container}` : ''})` : ` (vehicle ${vehicle})`}`);
+    auto.after(user);
     store.save();
     return ge;
   });
@@ -203,6 +205,7 @@ module.exports = function register(r) {
     w.yield = round2((veneer / w.inputCft) * 100);
     w.status = 'Closed'; w.closedAt = ts;
     audit.log(user, 'close', 'Production batch', w.no, `${w.sheets} sheets made · veneer ${w.veneerCft} CFT · recovery ${w.yield}%${w.yield < RECOVERY_LOW ? ' — LOW' : ''}`);
+    auto.after(user);
     store.save();
     return w;
   });

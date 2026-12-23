@@ -13,7 +13,7 @@
 const crypto = require('crypto');
 const { db: fs, Timestamp } = require('./firebase');
 
-const COLLECTIONS = ['locations', 'species', 'vehicles', 'products', 'suppliers', 'distributors', 'users', 'gateEntries', 'logs', 'purchaseBills', 'supplierPayments', 'workOrders', 'stockLedger', 'orders', 'dispatches', 'invoices', 'receipts', 'expenses', 'storeItems', 'storeTxns', 'stockCounts', 'tallyExports', 'approvals', 'audit', 'contra', 'enquiries'];
+const COLLECTIONS = ['locations', 'species', 'vehicles', 'products', 'suppliers', 'distributors', 'users', 'gateEntries', 'logs', 'purchaseBills', 'supplierPayments', 'workOrders', 'stockLedger', 'orders', 'dispatches', 'invoices', 'receipts', 'expenses', 'storeItems', 'storeTxns', 'stockCounts', 'tallyExports', 'approvals', 'audit', 'contra', 'enquiries', 'messages'];
 const SINGLES = ['meta', 'company', 'counters'];
 const MAX_CHANGELOG = 700000;   // a Firestore document holds 1 MiB
 const MAX_CATCH_UP = 200;       // further behind than this: reload everything

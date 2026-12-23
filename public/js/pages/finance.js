@@ -1,7 +1,7 @@
 import { get, post } from '../api.js';
 import { html, raw, ic, inr, inrShort, fmt, date, dateShort, pill, mountTable, openModal, toast, statStrip, monthLabel, options, todayStr } from '../ui.js';
 import { barChart, lineChart, legend, donut, pie, stackedHbar, isPhone } from '../charts.js';
-import { can, go, rerender } from '../app.js';
+import { can, go, rerender, useFlow } from '../app.js';
 import { receiptModal } from './distributors.js';
 
 // Raajply keeps its books of account in Tally. This page gives the accounts office and the CA
@@ -26,8 +26,8 @@ const GROUPS = [
   { name: 'Tally', tabs: [{ id: 'tally', label: 'Send to Tally', icon: 'download' }] },
 ];
 const ALIAS = { cash: 'cashbank', bank: 'cashbank' };
-const COL = { brand: '#4f46e5', soft: '#a5b4fc', amber: '#f59e0b', green: '#10b981', red: '#ef4444', orange: '#f97316', slate: '#94a3b8', teal: '#0d9488' };
-const MIX = ['#4f46e5', '#b45309', '#0d9488', '#ec4899', '#0ea5e9', '#8b5cf6', '#64748b', '#f59e0b', '#10b981', '#ef4444'];
+const COL = { brand: '#1b1a18', soft: '#c9c4bd', amber: '#8f8a83', green: '#a9794c', red: '#b23c08', orange: '#c8a57a', slate: '#d8d4cf', teal: '#8a5a32' };
+const MIX = ['#1b1a18', '#8a5a32', '#c8a57a', '#8f8a83', '#4d3a2a', '#d8d4cf', '#b98a5a', '#66706b', '#e2cdb0', '#b3aea7'];
 const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
 const pct = (v, t) => (t ? Math.round((v / t) * 1000) / 10 : 0);
 
@@ -39,7 +39,7 @@ export async function render(el, { route }) {
   const raw0 = route.query.get('tab') || 'overview';
   const tab = ALIAS[raw0] || raw0;
   el.innerHTML = String(html`
-    <div class="page-head"><div><h1>Accounts</h1><div class="sub">Profit, GST, TDS and money owed — the working papers for your CA. The books of account stay in Tally.</div></div>
+    <div class="page-head"><div><h1>Accounts</h1><div class="sub">Working papers for your CA. The books of account stay in Tally.</div></div>
       <div class="actions">${can('tally.export') ? html`<a class="btn" href="#/finance?tab=tally">${ic('download', 'sm')} Send to Tally</a>` : ''}${can('finance.edit') ? html`<button class="btn primary" id="addRcpt">${ic('receipt', 'sm')} Money received</button>` : ''}</div></div>
     ${tabBar(tab)}
     <div id="body" class="fin-body"></div>`);
@@ -49,7 +49,7 @@ export async function render(el, { route }) {
   if (can('finance.edit')) {
     el.querySelector('#addRcpt').onclick = async () => receiptModal(await get('/api/distributors'), null, () => rerender());
     const nw = route.query.get('new');
-    if (nw) { history.replaceState(null, '', location.hash.replace(/([?&])new=[^&]*&?/, '$1').replace(/[?&]$/, '')); if (nw === 'expense') expenseModal(); else get('/api/distributors').then((ds) => receiptModal(ds, null, () => rerender())); }
+    if (nw) { history.replaceState(null, '', location.hash.replace(/([?&])new=[^&]*&?/, '$1').replace(/[?&]$/, '')); if (nw === 'expense') expenseModal(); else get('/api/distributors').then((ds) => receiptModal(ds, route.query.get('d'), () => rerender())); }
   }
   const body = el.querySelector('#body');
   const views = { overview, pnl, tb: trialBalance, gst, tds, ageing, cashbank: (b) => cashbank(b, raw0 === 'cash' ? 'cash' : 'bank'), tally, invoices, receipts, bills, payments, expenses };
@@ -99,7 +99,7 @@ async function overview(el) {
   const mix = s.mix.byCategory.map((x, i) => ({ ...x, color: MIX[i % MIX.length] }));
   const costs = s.costStructure.slice(0, 7).map((x, i) => ({ label: cap(x.label), value: x.value, color: MIX[i % MIX.length] }));
   const rest = s.costStructure.slice(7).reduce((a, x) => a + x.value, 0);
-  if (rest) costs.push({ label: 'Other', value: rest, color: '#cbd5e1' });
+  if (rest) costs.push({ label: 'Other', value: rest, color: '#d8d4cf' });
   const series = [{ name: 'Sales', color: COL.brand }, { name: 'Collections', color: COL.soft }, { name: 'Purchases', color: COL.amber }];
   const cf = s.cashflow;
   el.innerHTML = String(html`
@@ -260,7 +260,7 @@ async function tds(el) {
     </div>
     <div class="card mt"><div class="card-b small muted">${t.notes.map((n) => html`<div class="pl-note">${ic('info', 'sm')}<span>${n}</span></div>`)}</div></div>`);
   mountTable(el.querySelector('#tdsT'), {
-    rows: t.rows, exportName: 'tds-working', pageSize: 20, search: false,
+    rows: t.rows, phone: { t: (r) => r.party.replace(/^Farmer — /, ''), s: (r) => `${r.section}, paid ${inrShort(r.base)} this year`, v: (r) => (r.tds ? inr(r.tds) : 'Nothing'), x: (r) => (r.tds ? pill('Deduct', 'warn') : ''), hide: ['party', 'section'] }, exportName: 'tds-working', pageSize: 20, search: false,
     filters: [{ id: 'd', label: 'To deduct', test: (r) => r.tds > 0 }, { id: '194Q', label: '194Q', test: (r) => r.section === '194Q' }, { id: '194C', label: '194C', test: (r) => r.section === '194C' }],
     columns: [
       { key: 'party', label: 'Party', render: (r) => html`<b>${r.party}</b><div class="small muted">${r.type} · ${r.bills} bills</div>` },
@@ -302,7 +302,7 @@ async function ageing(el) {
     <div class="card" id="cT"></div>`);
   const bucketCols = B.map(([k, label]) => ({ key: k, label, num: true, render: (r) => (r[k] ? inr(r[k]) : html`<span class="muted">—</span>`) }));
   mountTable(el.querySelector('#dT'), {
-    rows: a.debtors, exportName: 'debtors-ageing', search: false, pageSize: 20, onRow: (r) => go(`#/distributors/${r.id}`),
+    rows: a.debtors, phone: { t: 'name', v: (r) => inrShort(r.outstanding), x: (r) => (r.overdue ? html`<span class="late">${inrShort(r.overdue)} late</span>` : 'Nothing late') }, exportName: 'debtors-ageing', search: false, pageSize: 20, onRow: (r) => go(`#/distributors/${r.id}`),
     columns: [
       { key: 'name', label: 'Distributor', render: (r) => html`<b>${r.name}</b><div class="small muted">${r.city} · ${r.creditDays} days credit</div>` },
       ...bucketCols,
@@ -313,7 +313,7 @@ async function ageing(el) {
     footer: (rs) => ['Total', ...B.map(([k]) => inr(rs.reduce((s, r) => s + r[k], 0))), inr(rs.reduce((s, r) => s + r.outstanding, 0)), inr(rs.reduce((s, r) => s + r.overdue, 0)), ''],
   });
   mountTable(el.querySelector('#cT'), {
-    rows: a.creditors, exportName: 'creditors-ageing', search: false, pageSize: 20,
+    rows: a.creditors, phone: { t: (r) => r.name.replace(/^Farmer — /, ''), s: (r) => `${r.type}${r.msme ? ', MSME' : ''}`, v: (r) => inrShort(r.outstanding), x: (r) => (r.beyond45 ? html`<span class="late">${inrShort(r.beyond45)} past 45 days</span>` : ''), hide: ['name', 'outstanding'] }, exportName: 'creditors-ageing', search: false, pageSize: 20,
     filters: [{ id: 'msme', label: 'MSME', test: (r) => r.msme }, { id: 'Import', label: 'Imports', test: (r) => r.type === 'Import' }, { id: 'Farmer', label: 'Farmers', test: (r) => r.type === 'Farmer' }],
     columns: [
       { key: 'name', label: 'Supplier', render: (r) => html`<b>${r.name}</b><div class="small muted">${r.type}${r.msme ? html` · <span class="tag msme-tag">MSME</span>` : ''}</div>` },
@@ -329,7 +329,7 @@ async function ageing(el) {
 async function cashbank(el, kind = 'bank') {
   const c = await get('/api/finance/statements/cashflow');
   const m = c.months;
-  const fl = [{ name: 'Money in', color: COL.green }, { name: 'Money out', color: COL.red }];
+  const fl = [{ name: 'Money in', color: COL.green }, { name: 'Money out', color: COL.brand }];
   el.innerHTML = String(html`
     ${statStrip([
       { label: 'Bank balance', value: c.bank, unit: '₹', sub: 'Current account', icon: 'bank' },
@@ -340,7 +340,7 @@ async function cashbank(el, kind = 'bank') {
       ${card('Month-end balances', 'Bank and cash', html`<div class="card-b chart">${raw(lineChart({ labels: m.map((x) => monthLabel(x.month)), series: [{ name: 'Bank', color: COL.brand, values: m.map((x) => x.bank) }, { name: 'Cash', color: COL.green, values: m.map((x) => x.cash), dash: true }], format: inrShort, height: 230 }))}</div>`, { right: raw(legend([{ name: 'Bank', color: COL.brand }, { name: 'Cash', color: COL.green }])) })}
       ${card('Money in vs money out', 'Receipts vs payments & expenses', html`<div class="card-b chart">${raw(barChart({ data: m.map((x) => ({ label: monthLabel(x.month), values: [x.inflow, x.outflow] })), series: fl, format: inrShort, height: 230 }))}</div>`, { right: raw(legend(fl)) })}
     </div>
-    <div class="seg-row mt"><div class="seg" id="bk"><button type="button" data-k="bank" class="${kind === 'bank' ? 'on' : ''}">${ic('bank', 'sm')} Bank book</button><button type="button" data-k="cash" class="${kind === 'cash' ? 'on' : ''}">${ic('rupee', 'sm')} Cash book</button></div></div>
+    <div class="seg-row mt"><div class="seg" id="bk"><button type="button" data-k="bank" class="${kind === 'bank' ? 'on' : ''}">Bank book</button><button type="button" data-k="cash" class="${kind === 'cash' ? 'on' : ''}">Cash book</button></div></div>
     <div id="bookBox" class="mt"></div>`);
   const box = el.querySelector('#bookBox');
   await bookTable(box, kind);
@@ -354,7 +354,7 @@ async function bookTable(el, kind) {
   const b = await get(`/api/finance/book/${kind}`);
   el.innerHTML = '<div class="card" id="t"></div>';
   mountTable(el.querySelector('#t'), {
-    rows: b.rows, exportName: `${kind}-book`, pageSize: 25, placeholder: 'Search particulars, reference…',
+    rows: b.rows, phone: { t: (r) => r.particulars.replace(/Farmer — /, ''), s: (r) => `${date(r.date)}, ${r.ref}`, v: (r) => (r.in ? `+${inr(r.in)}` : `−${inr(r.out)}`), x: (r) => `${inrShort(r.balance)} left`, hide: ['date', 'ref', 'in', 'out', 'particulars'] }, exportName: `${kind}-book`, pageSize: 25, placeholder: 'Search particulars, reference…',
     columns: [
       { key: 'date', label: 'Date', render: (r) => date(r.date) }, { key: 'ref', label: 'Voucher', render: (r) => html`<span class="mono small">${r.ref}</span>` },
       { key: 'particulars', label: 'Particulars' }, { key: 'mode', label: 'Mode', render: (r) => r.mode || '' },
@@ -369,8 +369,9 @@ async function bookTable(el, kind) {
 async function tally(el) {
   const t = await get('/api/tally');
   const n = t.pending.sales + t.pending.receipts + t.pending.purchases;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayStr();
   el.innerHTML = String(html`
+    <div class="note-strip">${ic('swap', 'sm')}<span>${t.auto ? 'Automatic sync is on. New entries go as soon as they are saved (demo: shown here, not sent to a real Tally).' : html`Want this to happen by itself? <a href="#/messages">Turn on automatic sync</a>`}</span></div>
     <div class="grid g-main">
       <div class="card"><div class="card-h"><div><h3>Send entries to Tally</h3><div class="sub">Makes a file that Tally can import — sales, receipts and purchase vouchers with GST already split</div></div></div><div class="card-b">
         <div class="tally-steps">
@@ -407,7 +408,7 @@ async function tally(el) {
     } catch (ex) { toast(ex.message, 'bad'); }
   });
   mountTable(el.querySelector('#hist'), {
-    rows: t.exports, exportName: 'tally-exports', pageSize: 10, search: false,
+    rows: t.exports, phone: { t: (r) => date(r.ts.slice(0, 10)), s: (r) => `${r.sales + r.receipts + r.purchases} entries, sent by ${r.user.split(' ')[0]}`, v: () => '', x: false, hide: ['no', 'from', 'sales', 'receipts', 'purchases', 'user'] }, exportName: 'tally-exports', pageSize: 10, search: false,
     columns: [
       { key: 'no', label: 'Export', render: (r) => html`<b>${r.no}</b><div class="small muted">${date(r.ts.slice(0, 10))} ${r.ts.slice(11)}</div>` },
       { key: 'from', label: 'Dates', render: (r) => html`${date(r.from)} → ${date(r.to)}` },
@@ -436,7 +437,7 @@ async function invoices(el) {
   const rows = await get('/api/finance/invoices');
   el.innerHTML = '<div class="card" id="t"></div>';
   mountTable(el.querySelector('#t'), {
-    rows, exportName: 'sales-invoices', pageSize: 20, onRow: (r) => go(`#/invoice/${encodeURIComponent(r.id)}`), placeholder: 'Search invoice, distributor, e-way bill…',
+    rows, phone: { t: (r) => r.distributor, s: (r) => `${r.no}, ${date(r.date)}`, v: (r) => inrShort(r.total), x: (r) => (r.overdueDays ? html`<span class="late">${r.overdueDays} days late</span>` : r.status === 'Paid' ? 'Paid' : `Due ${dateShort(r.dueDate)}`) }, exportName: 'sales-invoices', pageSize: 20, onRow: (r) => go(`#/invoice/${encodeURIComponent(r.id)}`), placeholder: 'Search invoice, distributor, e-way bill…',
     filters: ['Unpaid', 'Part paid', 'Overdue', 'Paid'].map((s) => ({ id: s, label: s, test: (r) => r.status === s })),
     columns: [
       { key: 'no', label: 'Invoice', render: (r) => html`<b class="nowrap">${r.no}</b><div class="small muted">${date(r.date)}</div>` },
@@ -456,7 +457,7 @@ async function receipts(el) {
   const rows = await get('/api/finance/receipts');
   el.innerHTML = '<div class="card" id="t"></div>';
   mountTable(el.querySelector('#t'), {
-    rows, exportName: 'receipts', pageSize: 20, filters: ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash'].map((s) => ({ id: s, label: s, test: (r) => r.mode === s })),
+    rows, phone: { t: (r) => r.distributor, s: (r) => `${date(r.date)}, ${r.mode}`, v: 'amount', x: false, hide: ['date', 'distributor', 'mode'] , keepFirst: true }, exportName: 'receipts', pageSize: 20, filters: ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash'].map((s) => ({ id: s, label: s, test: (r) => r.mode === s })),
     columns: [
       { key: 'no', label: 'Receipt', render: (r) => html`<b>${r.no}</b>` }, { key: 'date', label: 'Date', render: (r) => date(r.date) },
       { key: 'distributor', label: 'From', render: (r) => html`<a href="#/distributors/${r.distributorId}">${r.distributor}</a>` },
@@ -470,7 +471,7 @@ async function bills(el) {
   const rows = await get('/api/finance/purchase-bills');
   el.innerHTML = '<div class="card" id="t"></div>';
   mountTable(el.querySelector('#t'), {
-    rows, exportName: 'purchase-bills', pageSize: 20, placeholder: 'Search bill, supplier…',
+    rows, phone: { t: (r) => r.supplier.replace(/^Farmer — /, ''), s: (r) => `${r.no}, ${date(r.date)}`, v: (r) => inrShort(r.total), x: (r) => (r.status === 'Overdue' ? pill('Late', 'bad') : r.status === 'Paid' ? 'Paid' : `Due ${dateShort(r.dueDate)}`), hide: ['total', 'dueDate', 'status', 'supplier'] }, exportName: 'purchase-bills', pageSize: 20, placeholder: 'Search bill, supplier…',
     filters: ['Due', 'Overdue', 'Part paid', 'Paid'].map((s) => ({ id: s, label: s, test: (r) => r.status === s })),
     columns: [
       { key: 'no', label: 'Bill', render: (r) => html`<b>${r.no}</b><div class="small muted">${date(r.date)}</div>` },
@@ -499,7 +500,7 @@ async function payments(el) {
   const rows = await get('/api/finance/supplier-payments');
   el.innerHTML = '<div class="card" id="t"></div>';
   mountTable(el.querySelector('#t'), {
-    rows, exportName: 'supplier-payments', pageSize: 20, columns: [
+    rows, phone: { t: (r) => r.supplier.replace(/^Farmer — /, ''), s: (r) => `${date(r.date)}, ${r.mode}`, v: 'amount', x: false, hide: ['date', 'supplier', 'mode'], keepFirst: true }, exportName: 'supplier-payments', pageSize: 20, columns: [
       { key: 'no', label: 'Payment', render: (r) => html`<b>${r.no}</b>` }, { key: 'date', label: 'Date', render: (r) => date(r.date) }, { key: 'supplier', label: 'Supplier' },
       { key: 'billId', label: 'Against bill' }, { key: 'mode', label: 'Mode', render: (r) => html`<span class="tag">${r.mode}</span>` }, { key: 'ref', label: 'Reference', render: (r) => html`<span class="mono small">${r.ref}</span>` },
       { key: 'amount', label: 'Amount', num: true, render: (r) => html`<b>${inr(r.amount)}</b>` }, { key: 'user', label: 'By' },
@@ -512,7 +513,7 @@ async function expenses(el) {
   const rows = await get('/api/finance/expenses');
   el.innerHTML = '<div class="card" id="t"></div>';
   mountTable(el.querySelector('#t'), {
-    rows, exportName: 'expenses', pageSize: 20, placeholder: 'Search description, paid to…',
+    rows, phone: { t: (r) => r.description || r.category, s: (r) => `${r.category}, ${date(r.date)}`, v: 'amount', x: false, hide: ['date', 'category', 'description'], keepFirst: true }, exportName: 'expenses', pageSize: 20, placeholder: 'Search description, paid to…',
     toolbar: can('finance.edit') ? html`<button class="btn sm primary" type="button" data-addexp>${ic('plus', 'sm')} Add expense</button>` : '',
     filters: EXP_CATS.map((c) => ({ id: c, label: c, test: (r) => r.category === c })),
     columns: [

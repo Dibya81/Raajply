@@ -8,7 +8,7 @@ export async function render(el, { route }) {
   if (can('admin.users')) list.push({ id: 'users', label: 'Users', icon: 'users' });
   list.push({ id: 'roles', label: 'Roles & permissions', icon: 'shield' });
   if (can('audit.view')) list.push({ id: 'audit', label: 'Audit log', icon: 'history' });
-  if (can('admin.users')) list.push({ id: 'settings', label: 'Company settings', icon: 'settings' });
+  if (can('admin.users')) list.push({ id: 'settings', label: 'Company settings', icon: 'settings' }, { id: 'data', label: 'Your data', icon: 'download' });
   const tab = route.query.get('tab') || list[0].id;
   el.innerHTML = String(html`
     <div class="page-head"><div><h1>Users & Audit</h1><div class="sub">Who can use the system, what each role can do, and a record of every change</div></div>
@@ -19,6 +19,23 @@ export async function render(el, { route }) {
   if (tab === 'roles') return roles(body);
   if (tab === 'audit') return audit(body);
   if (tab === 'settings') return settings(body);
+  if (tab === 'data') return yourData(body);
+}
+
+function yourData(body) {
+  body.innerHTML = String(html`<div class="card"><div class="card-b" style="max-width:62ch"><h3>Your records belong to you</h3>
+    <p class="muted">Download everything at any time: logs, purchases, production, stock, supplies, orders, invoices, payments and the history of changes. Passwords are never included. Each table in the software also has its own Download button for Excel.</p>
+    <button class="btn primary" id="dl">${ic('download', 'sm')} Download all data</button></div></div>`);
+  body.querySelector('#dl').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const d = await get('/api/admin/export');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 1)], { type: 'application/json' })); a.download = `raajply-data-${d.exportedAt.slice(0, 10)}.json`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      toast('All data downloaded');
+    } catch (ex) { toast(ex.message, 'bad'); } finally { b.disabled = false; }
+  };
 }
 
 async function users(body, el) {
@@ -26,7 +43,7 @@ async function users(body, el) {
   const edit = c.signIn === 'firebase' ? staffModal : userModal;
   body.innerHTML = '<div class="card" id="t"></div>';
   mountTable(body.querySelector('#t'), {
-    rows, exportName: 'users', onRow: (u) => edit(r.roles, u), columns: [
+    rows, phone: { t: (u) => u.name, s: (u) => u.email || u.phone || '', v: (u) => u.roleName, x: (u) => (u.active ? '' : 'Off') }, exportName: 'users', onRow: (u) => edit(r.roles, u), columns: [
       { key: 'name', label: 'User', render: (u) => html`<span class="cell-main"><span class="avatar" style="background:${avatarColor(u.name)}">${initials(u.name)}</span><span><div class="n">${u.name}</div><div class="s">${u.username.includes('@') ? '' : `@${u.username}`}</div></span></span>` },
       { key: 'roleName', label: 'Role', render: (u) => html`<span class="tag">${u.roleName}</span>` }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Phone' },
       { key: 'createdAt', label: 'Since', render: (u) => date(u.createdAt) }, { key: 'active', label: 'Status', render: (u) => pill(u.active ? 'Active' : 'Disabled') },
@@ -84,7 +101,7 @@ async function audit(body) {
   const a = await get('/api/admin/audit?limit=2000');
   body.innerHTML = String(html`<div class="notice good" style="margin-bottom:14px">${ic('lock', 'sm')}<span>The audit log records who did what and when — logins, entries, approvals, edits with before/after values. Nobody can edit or delete it, including the admin.</span></div><div class="card" id="t"></div>`);
   mountTable(body.querySelector('#t'), {
-    rows: a.rows, exportName: 'audit-log', pageSize: 25, placeholder: 'Search user, action, record…',
+    rows: a.rows, phone: { t: (r) => r.summary, s: (r) => `${r.user.split(' ')[0]}, ${ts(r.ts)}, ${r.entityId}`, v: () => '', x: false, hide: ['ts', 'user', 'summary'] }, exportName: 'audit-log', pageSize: 25, placeholder: 'Search user, action, record…',
     filters: a.entities.slice(0, 10).map((e) => ({ id: e, label: e, test: (r) => r.entity === e })),
     columns: [
       { key: 'ts', label: 'When', render: (r) => ts(r.ts) },

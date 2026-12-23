@@ -12,7 +12,7 @@ class Router {
   constructor() { this.routes = []; }
   add(method, pattern, perm, handler) {
     const keys = [];
-    const rx = new RegExp('^' + pattern.replace(/\/:([a-zA-Z]+)/g, (_, k) => { keys.push(k); return '/([^/]+)'; }) + '/?$');
+    const rx = new RegExp('^' + pattern.replace(/\/:([a-zA-Z]+)(\*?)/g, (_, k, any) => { keys.push(k); return any ? '/(.+)' : '/([^/]+)'; }) + '/?$');
     this.routes.push({ method, rx, keys, perm, handler, pattern });
   }
   get(p, perm, h) { this.add('GET', p, perm, h); }

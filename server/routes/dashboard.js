@@ -10,6 +10,31 @@ const { maps, userName } = require('./helpers');
 const pct = (a, b) => (b ? round2(((a - b) / Math.abs(b)) * 100) : null);
 function days(t, n) { const out = []; for (let i = n - 1; i >= 0; i--) out.push(addDays(t, -i)); return out; }
 
+/** For the MD: yesterday and today in three lines, and twelve weeks of stock value, sheets and recovery. */
+function md(db, t, week) {
+  const P = Object.fromEntries(db.products.map((p) => [p.id, p]));
+  const ends = Array.from({ length: 12 }, (_, i) => addDays(t, -7 * (11 - i)));
+  const qty = {}, stockAt = [];
+  let i = 0;
+  const value = () => round0(Object.entries(qty).reduce((a, [id, q]) => a + (P[id] ? stockValue(P[id], q) : 0), 0));
+  for (const x of db.stockLedger) {
+    while (i < ends.length && x.date > ends[i]) { stockAt.push(value()); i++; }
+    if (x.itemType === 'product') qty[x.itemId] = (qty[x.itemId] || 0) + x.qty;
+  }
+  while (stockAt.length < ends.length) stockAt.push(value());
+  const closed = db.workOrders.filter((w) => w.status === 'Closed');
+  const trends = ends.map((end, k) => {
+    const ws = closed.filter((w) => w.date > addDays(end, -7) && w.date <= end);
+    const input = sum(ws, (w) => w.inputCft);
+    return { end, stock: stockAt[k], sheets: sum(ws, (w) => w.sheets || 0), recovery: input ? round2((sum(ws, (w) => w.veneerCft || 0) / input) * 100) : null };
+  });
+  const y = addDays(t, -1);
+  const sent = (from, to = t) => { const ids = new Set(db.dispatches.filter((x) => x.date >= from && x.date <= to).map((x) => x.invoiceId)); const ls = db.invoices.filter((v) => ids.has(v.id)).flatMap((v) => v.lines); return { loads: ids.size, sheets: sum(ls.filter((l) => l.unit === 'Sheet'), (l) => l.qty), sqft: round0(sum(ls, (l) => l.sqft || 0)) }; };
+  const made = (from, to = t) => sum(closed.filter((w) => w.date >= from && w.date <= to), (w) => w.sheets || 0);
+  const short = plant.storeSummary().filter((x) => x.status !== 'OK').map((x) => x.name.split(' (')[0]).concat(stock.productSummary().filter((p) => p.reorder && p.status !== 'OK').map((p) => p.name));
+  return { trends, daily: { made: { today: made(t), yesterday: made(y, y), week: made(week[0]) }, sent: { today: sent(t), yesterday: sent(y, y), week: sent(week[0]) }, short: { count: short.length, names: short.slice(0, 3) } } };
+}
+
 module.exports = function register(r) {
   r.get('/api/dashboard', 'dashboard', ({ user }) => {
     const db = store.get();
@@ -93,6 +118,7 @@ module.exports = function register(r) {
     }
 
     out.kpis = cand.slice(0, 4);
+    if (can(user, 'admin.users')) Object.assign(out, md(db, t, days(t, 7)));
 
     // ---- Alerts ----
     const alerts = [];
