@@ -10,8 +10,8 @@
   "scripts": {
     "start": "node server/server.js",
     "seed": "node server/seed.js",
-    "test": "node --test tests/cft.test.js tests/api.test.js tests/pro.test.js",
-    "test:cloud": "firebase emulators:exec --only auth,firestore --project demo-raajply \"node --test tests/cloud.test.js\""
+    "test": "node --test tests/cft.test.js tests/api.test.js tests/pro.test.js tests/factory.test.js",
+    "test:cloud": "firebase emulators:exec --only auth,firestore --project demo-raajply \"node --test --test-concurrency=1 tests/cloud.test.js tests/factory-cloud.test.js\""
   },
   "license": "UNLICENSED",
   "dependencies": {

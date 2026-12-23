@@ -37,6 +37,13 @@
     ],
     "rewrites": [
       {
+        "source": "/api/f/**",
+        "function": {
+          "functionId": "factory",
+          "region": "asia-south1"
+        }
+      },
+      {
         "source": "/api/**",
         "function": {
           "functionId": "api",
@@ -54,6 +61,14 @@
       {
         "source": "/app/**",
         "destination": "/app/index.html"
+      },
+      {
+        "source": "/classic",
+        "destination": "/classic/index.html"
+      },
+      {
+        "source": "/classic/**",
+        "destination": "/classic/index.html"
       }
     ],
     "headers": [

@@ -1,0 +1,110 @@
+'use strict';
+// The factory app on Firestore, against the local emulator only (npm run test:cloud). All names are invented.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs'), os = require('os'), path = require('path');
+const { fork } = require('node:child_process');
+
+const PROJECT = 'demo-raajply'; // "demo-" projects can only ever reach emulators
+const FS = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085';
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-cloud-'));
+for (const k of ['FACTORY_SHEET_ID', 'FACTORY_SHEET_FILE', 'FACTORY_LINK_KEY', 'VERCEL']) delete process.env[k];
+Object.assign(process.env, { ERP_STORE: 'firestore', FACTORY_SETUP_KEY: 'made-up-setup-key', ERP_PROJECT: PROJECT, GCLOUD_PROJECT: PROJECT, FIRESTORE_EMULATOR_HOST: FS, ERP_DATA_DIR: dir, ERP_TODAY: '2026-12-18', FACTORY_OPEN_UNTIL: '2026-12-18' });
+
+const KEY = process.env.FACTORY_SETUP_KEY;
+if (process.argv[2] === 'serve') require('../server/server').start(0).then((s) => process.send(s.address().port));
+else main();
+
+function main() {
+  const procs = [];
+  const serve = () => new Promise((ok, no) => { const p = fork(__filename, ['serve'], { execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] }); procs.push(p); p.once('message', (port) => ok(`http://127.0.0.1:${port}`)); p.once('exit', (c) => no(new Error(`server stopped (${c})`))); });
+  /** A store that remembers nothing, like a new Cloud Functions instance. */
+  const instance = () => { const k = require.resolve('../server/factory/store'); delete require.cache[k]; return require(k); };
+  const call = async (base, method, p, body, cookie) => { const r = await fetch(`${base}/api/f${p}`, { method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: body && JSON.stringify(body) }); return { status: r.status, raw: Buffer.from(await r.clone().arrayBuffer()), data: await r.json().catch(() => null), set: r.headers.get('set-cookie') || '' }; };
+  const good = (r) => { assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
+  const L = { item: 'PLY', th: '18 MM', size: '8×4', n: 10 };
+  const sheet = { at: Date.now(), pressed: [], inward: [{ date: '2026-12-10', ...L }], orders: [], sales: [], lists: { item: ['PLY'], th: ['18 MM'], size: ['8×4'], grade: [], face: [], brand: [], party: ['Test Party'], team: ['Company'] } };
+  let A, B, admin;
+
+  test.before(async () => {
+    await fetch(`http://${FS}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
+    await instance().writeSheet(sheet);
+    [A, B] = await Promise.all([serve(), serve()]);
+    const r = await call(A, 'POST', '/login', { role: 'admin' }); good(r); admin = r.set.split(';')[0]; assert.match(r.set, /HttpOnly.*Secure/);
+  });
+  test.after(async () => { procs.forEach((p) => p.kill()); await require('firebase-admin/app').getApps()[0]?.delete(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  test('a cookie and the sheet copy work on every instance', async () => {
+    assert.deepEqual(await instance().readSheet(), sheet);
+    assert.deepEqual(good(await call(B, 'GET', '/me', null, admin)).lists.party, ['Test Party']);
+    assert.equal(good(await call(B, 'GET', '/godown', null, admin)).total, 10);
+  });
+
+  test('two servers saving at the same moment both keep their change', async () => {
+    for (let i = 0; i < 5; i++) for (const r of await Promise.all([A, B].map((s, j) => call(s, 'POST', '/orders', { party: 'Test Party', note: `${i}-${j}`, lines: [L] }, admin)))) good(r);
+    for (const s of [A, B]) {
+      const o = good(await call(s, 'GET', '/orders', null, admin));
+      assert.equal(new Set(o.map((x) => x.note)).size, 10); assert.equal(new Set(o.map((x) => x.no)).size, 10, 'no number is used twice'); assert.equal(new Set(o.map((x) => x.key)).size, 10);
+    }
+  });
+
+  test('two stores with an old copy in memory both keep their change', async () => {
+    const x = instance(), y = instance(); await Promise.all([x.read(), y.read()]);
+    await Promise.all([x, y].map((s, i) => s.change((d) => { d.payments.push({ id: `p${i}` }); return { files: [] }; })));
+    assert.deepEqual((await instance().read()).payments.map((p) => p.id).sort(), ['p0', 'p1']);
+    assert.equal((await x.read()).payments.length, 2, 'the older instance notices');
+  });
+
+  test('a burst of saves on one server is all kept', async () => {
+    const rs = await Promise.all(Array.from({ length: 12 }, (_, i) => call(A, 'POST', '/lists', { list: 'brand', value: `Brand ${i}` }, admin)));
+    const n = good(await call(B, 'GET', '/lists/own', null, admin)).brand?.length;
+    assert.equal(rs.filter((r) => r.status === 200).length, n, 'nothing is reported saved and then lost');
+    assert.equal(n, 12, JSON.stringify(rs.map((r) => r.status)));
+  });
+
+  test('a list longer than one piece comes back whole, and can shrink again', async () => {
+    const list = Array.from({ length: 9000 }, (_, i) => ({ id: i, note: `लकड़ी ${i} `.repeat(8) })); assert.ok(JSON.stringify(list).length > 600000);
+    await instance().change((d) => { d.expenses = list; return { files: [] }; });
+    assert.deepEqual((await instance().read()).expenses, list);
+    await instance().change((d) => { d.expenses = list.slice(0, 2); return { files: [] }; });
+    assert.deepEqual((await instance().read()).expenses, list.slice(0, 2));
+    const big = { ...sheet, pressed: list }; await instance().writeSheet(big); assert.deepEqual(await instance().readSheet(), big); await instance().writeSheet(sheet);
+  });
+
+  test('an emoji on the edge between two pieces survives', async () => {
+    const note = `${'x'.repeat(299989)}😀 end`; // [{"note":" is 10 letters, so the emoji sits on 299999 and 300000
+    await instance().change((d) => { d.machines = [{ note }]; return { files: [] }; });
+    const back = (await instance().read()).machines[0].note;
+    await instance().change((d) => { d.machines = []; return { files: [] }; });
+    assert.ok(back === note, 'the emoji was damaged');
+  });
+
+  test('photos go through Firestore, and browsers cannot read the database', async () => {
+    const jpg = Buffer.alloc(500000, 7); jpg[0] = 0xff; jpg[1] = 0xd8;
+    good(await call(A, 'POST', '/workers', { name: 'Worker 1', pay: 'day', rate: 500, photo: `data:image/jpeg;base64,${jpg.toString('base64')}` }, admin));
+    const f = good(await call(B, 'GET', '/workers', null, admin)).list[0].photo;
+    assert.ok((await call(B, 'GET', `/file/${f}`, null, admin)).raw.equals(jpg));
+    for (const p of ['factory/head', 'factory/workers~0', 'factory/secret~0', `factoryFiles/${f}`]) assert.equal((await fetch(`http://${FS}/v1/projects/${PROJECT}/databases/(default)/documents/${p}`)).status, 403, p);
+  });
+
+  test('open days: PINs need the setup link and ID numbers stay hidden', async () => {
+    const { id } = good(await call(A, 'POST', '/workers', { name: 'Zed Person', pay: 'day', rate: 1, idType: 'PAN', idNo: 'ABCDE1234F' }, admin));
+    for (const key of [undefined, 'wrong']) assert.equal((await call(A, 'POST', '/pins', { role: 'finance', pin: '135790', key }, admin)).status, 403);
+    const r = await call(A, 'POST', '/pins', { role: 'admin', pin: '246890', key: KEY }, admin); good(r); const now = r.set.split(';')[0];
+    assert.equal((await call(A, 'POST', '/idno', { id }, now)).status, 403, 'hidden until the open days end');
+    good(await call(A, 'POST', '/pins', { role: 'admin', pin: '', key: KEY }, now)); admin = good(await call(A, 'GET', '/me', null, admin)) && admin;
+  });
+  test('wrong PINs are counted across servers', async () => {
+    good(await call(A, 'POST', '/pins', { role: 'finance', pin: '135790', key: KEY }, admin));
+    for (let i = 0; i < 5; i++) assert.match((await call(i % 2 ? A : B, 'POST', '/login', { role: 'finance', pin: '000090' })).data.error, /Wrong PIN/);
+    for (const s of [A, B]) assert.match((await call(s, 'POST', '/login', { role: 'finance', pin: '135790' })).data.error, /Too many/);
+  });
+
+  test('everything is still there on a brand new server', async () => {
+    const N = await serve();
+    assert.equal(good(await call(N, 'GET', '/orders', null, admin)).length, 10);
+    assert.equal(good(await call(N, 'GET', '/workers', null, admin)).list[0].name, 'Worker 1');
+    assert.equal((await call(N, 'GET', '/me')).status, 401);
+    assert.ok(!fs.existsSync(path.join(dir, 'factory')), 'nothing is written to the disk');
+  });
+}
