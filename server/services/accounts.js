@@ -61,7 +61,7 @@ function profitAndLoss(nMonths = 6) {
   const keys = monthKeys(nMonths).filter((k) => k >= p.from.slice(0, 7));
   const cols = [...keys, 'total'];
   const blank = () => Object.fromEntries(cols.map((k) => [k, 0]));
-  const rows = {};
+  const rows = Object.create(null);
   const add = (line, k, v) => { if (!rows[line]) rows[line] = blank(); if (k in rows[line]) rows[line][k] += v; rows[line].total += v; };
   for (const i of db.invoices) if (inP(i.date, p)) add('Sales of plywood (net of GST)', monthKey(i.date), i.taxable);
   for (const b of db.purchaseBills) if (inP(b.date, p)) add(purchaseHead(b), monthKey(b.date), b.taxable);
@@ -112,7 +112,7 @@ function profitAndLoss(nMonths = 6) {
 function trialBalance() {
   const db = store.get();
   const p = { from: db.meta.dataFrom, to: today() };
-  const L = {};
+  const L = Object.create(null);
   const dr = (name, group, v) => { L[name] = L[name] || { name, group, dr: 0, cr: 0 }; L[name].dr += v; };
   const cr = (name, group, v) => { L[name] = L[name] || { name, group, dr: 0, cr: 0 }; L[name].cr += v; };
   let roundOff = 0;
@@ -185,7 +185,7 @@ function tds() {
   const p = period();
   const fyFrom = p.fyStart > db.meta.dataFrom ? p.fyStart : db.meta.dataFrom;
   const S = Object.fromEntries(db.suppliers.map((s) => [s.id, s]));
-  const by = {};
+  const by = Object.create(null);
   for (const b of db.purchaseBills) {
     if (b.date < fyFrom) continue;
     const s = S[b.supplierId];
@@ -200,7 +200,7 @@ function tds() {
     return { section: '194Q', nature: 'Purchase of goods', party: x.party, type: x.type, bills: x.bills, base: round0(x.base), threshold: LIMIT, taxable: applies ? round0(over) : 0, rate: 0.1, tds: applies ? round0(over * 0.001) : 0,
       status: !x.resident ? 'Not applicable — non-resident seller (imports)' : applies ? 'Deduct on amount above ₹50 L' : `Below ₹50 L (${Math.round((x.base / LIMIT) * 100)}% used)` };
   }).sort((a, b) => b.base - a.base);
-  const con = {};
+  const con = Object.create(null);
   for (const e of db.expenses) {
     if (e.date < fyFrom || e.category !== 'Repairs & maintenance') continue;
     const k = e.paidTo || 'Contractor';
@@ -227,7 +227,7 @@ function ageing() {
   const debtors = ds.map((d) => ({ id: d.id, name: d.name, city: d.city, creditDays: d.creditDays, creditLimit: d.creditLimit, outstanding: round0(d.outstanding), overdue: round0(d.overdue), b0: round0(d.ageing.b0), b30: round0(d.ageing.b30), b60: round0(d.ageing.b60), b90: round0(d.ageing.b90), avgDaysToPay: d.avgDaysToPay })).sort((a, b) => b.outstanding - a.outstanding);
   const st = fin.billStatuses();
   const S = Object.fromEntries(db.suppliers.map((s) => [s.id, s]));
-  const cm = {};
+  const cm = Object.create(null);
   let msmeRisk = 0;
   const msmeBills = [];
   for (const b of db.purchaseBills) {
@@ -299,7 +299,7 @@ function salesMix() {
   const p = period();
   const P = Object.fromEntries(db.products.map((x) => [x.id, x]));
   const D = Object.fromEntries(db.distributors.map((x) => [x.id, x]));
-  const cat = {}, dist = {};
+  const cat = Object.create(null), dist = Object.create(null);
   let sqft = 0;
   for (const i of db.invoices) {
     if (!inP(i.date, p)) continue;

@@ -7,6 +7,7 @@ const { onRequest } = require('firebase-functions/v2/https');
 let handler = null;
 
 exports.api = onRequest({ region: 'asia-south1', memory: '512MiB', timeoutSeconds: 60, maxInstances: 4, concurrency: 40, invoker: 'public' }, (req, res) => {
-  if (!handler) handler = require('./server/server').createHandler();
+  // The factory app has its own function with its own login settings (functions-factory.js), so it never answers here
+  if (!handler) handler = require('./server/server').createHandler({ factory: false });
   return handler(req, res);
 });

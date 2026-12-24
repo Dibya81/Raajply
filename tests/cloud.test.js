@@ -157,9 +157,17 @@ test('a switched-off person is out at once, on every server', async () => {
   assert.ok(!('uid' in u));
   ok(await call('PUT', `/api/admin/users/${u.id}`, { active: false }, 'md', A));
   assert.equal((await get('/api/me', 'prod', B)).status, 401);
-  assert.equal((await idp('signInWithPassword', { email: 'prod@example.com', password: 'prod-pass-12' })).status, 400);
+  // The Firebase account is shared with the factory app, so it keeps working there; this software refuses the person
+  const s = await idp('signInWithPassword', { email: 'prod@example.com', password: 'prod-pass-12' }); assert.equal(s.status, 200);
+  assert.equal((await post('/api/auth/session', {}, s.data.idToken)).status, 403); assert.equal((await get('/api/me', s.data.idToken, B)).status, 401);
   ok(await call('PUT', `/api/admin/users/${u.id}`, { active: true }, 'md', B));
   assert.equal((await get('/api/me', 'prod', A)).status, 401, 'old sessions stay closed');
+});
+
+test('adding the factory Admin as staff leaves their password and sessions alone', async () => {
+  const email = 'factory-admin@example.com'; await idp('signUp', { email, password: 'first-pass-1' }); await choosePassword(email, 'admin-pass-1');
+  const u = ok(await post('/api/admin/users', { email, name: 'Factory Admin', role: 'accounts' }, 'md'));
+  for (const active of [false, true]) { ok(await call('PUT', `/api/admin/users/${u.id}`, { active }, 'md')); assert.equal((await idp('signInWithPassword', { email, password: 'admin-pass-1' })).status, 200); }
 });
 
 test('everything is still there after a restart', async () => {

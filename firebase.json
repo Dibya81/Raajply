@@ -26,7 +26,8 @@
         "vercel.json",
         "firebase.json",
         "firestore.rules",
-        "firestore.indexes.json"
+        "firestore.indexes.json",
+        ".env*"
       ]
     }
   ],

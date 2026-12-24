@@ -127,12 +127,25 @@ function main() {
     assert.equal((await call(M, 'POST', '/pins', { role: 'finance', pin: 'short' }, adm)).status, 400); assert.equal((await call(M, 'POST', '/pins', { role: 'finance', pin: '' }, adm)).status, 400); assert.equal((await call(M, 'POST', '/pins', { role: 'admin', pin: 'long-enough' }, adm)).status, 400);
     good(await call(M, 'POST', '/pins', { role: 'finance', pin: 'finance-1' }, adm)); assert.equal((await login('finance', { pin: 'finance-2' })).status, 401); const f = await login('finance', { pin: 'finance-1' }); good(f);
     assert.equal(good(await call(M, 'GET', '/me', null, f.set.split(';')[0])).email, undefined); assert.equal((await call(M, 'POST', '/pins', { role: 'finance', pin: 'finance-9' }, f.set.split(';')[0])).status, 403);
+    for (let i = 0; i < 5; i++) await login('finance', { pin: 'finance-x' }); assert.match((await login('finance', { pin: 'finance-1', key })).data.error, /Too many/, 'the setup link does not skip the limit');
     assert.deepEqual(good(await call(M, 'POST', '/forgot', { email: 'other@example.com' })), {}); assert.equal((await mails()).length, 0, 'strangers get no email and no hint');
     const N = await serve({ FACTORY_WEB_KEY: 'fake', FACTORY_BOOK: 'factoryTest', FIREBASE_AUTH_EMULATOR_HOST: AUTH });
     assert.deepEqual(good(await call(N, 'POST', '/forgot', { email: E })), {}); assert.equal((await mails()).length, 0, 'not twice in a minute');
     await soon(); await soon(); await json(`${idp}:sendOobCode?key=fake`, { requestType: 'PASSWORD_RESET', email: E }); await choose('owner-pass-2'); const O = await serve({ FACTORY_WEB_KEY: 'fake', FACTORY_BOOK: 'factoryTest', FIREBASE_AUTH_EMULATOR_HOST: AUTH });
     assert.equal((await call(O, 'GET', '/me', null, adm)).status, 401, 'a new password signs the old phones out'); good(await login('admin', { email: E, pin: 'owner-pass-2' }));
+    const late = await call(O, 'POST', '/login', { ...HERE, role: 'admin', email: E, pin: 'owner-pass-2' }); assert.deepEqual(good(await call(O, 'GET', '/logins', null, late.set.split(';')[0])).devices.filter((d) => d.role === 'admin').map((d) => d.ok).sort(), [false, true, true], 'the phone from before the reset gets no more alerts');
+    for (let i = 0; i < 5; i++) await login('admin', { email: E, pin: 'wrong-one' }); assert.match((await login('admin', { email: E, pin: 'owner-pass-2' })).data.error, /Too many/); good(await login('admin', { email: E, pin: 'owner-pass-2', dev: r.data.dev }));
     assert.equal(good(await call(A, 'GET', '/orders', null, admin)).length, 10, 'the old book is still there');
+  });
+  test('the first save of a day keeps a copy of a very big book, and the older function does not serve the factory app', async () => {
+    const st = instance(), { db } = require('../server/firebase'); await st.read();
+    const real = await st.change((d) => { const old = [d.press, d.reports]; d.press = [{ x: 'क'.repeat(1000000) }]; return { files: [], out: old }; }); // 3 MB each, so together more than one save can hold here
+    await st.change((d) => { d.reports = [{ x: 'ख'.repeat(1000000) }]; return { files: [] }; });
+    await db().doc('factory/head').update({ day: '2026-12-17' }); const next = instance(); await next.change((d) => { [d.press, d.reports] = real; return { files: [] }; });
+    const parts = (await db().collection('factoryBackups').get()).docs.filter((d) => d.id.startsWith('2026-12-18~')), of = parts[0].data().of, by = Object.fromEntries(parts.map((d) => [d.id, d.data().t]));
+    const back = JSON.parse(Array.from({ length: of }, (_, i) => by[`2026-12-18~${i}`]).join('')); assert.equal(back.press[0].x.length, 1000000); assert.ok(of > 4); assert.equal((await db().doc('factory/head').get()).data().day, '2026-12-18');
+    const s = require('http').createServer(require('../server/server').createHandler({ factory: false })); await new Promise((ok) => s.listen(0, ok)); const O = `http://127.0.0.1:${s.address().port}`;
+    for (const p of ['/roles', '/login', '/setup']) assert.equal((await call(O, 'POST', p, { ...HERE, role: 'admin' })).status, 404, p); s.close();
   });
   test('everything is still there on a brand new server', async () => {
     const N = await serve();

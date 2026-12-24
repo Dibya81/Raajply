@@ -70,6 +70,7 @@ module.exports = function register(r) {
       else if (f === 'active' || f === 'transitPass') o[f] = body[f] === true || body[f] === 'true';
       else if (f === 'species' && kind === 'suppliers') o[f] = Array.isArray(body[f]) ? body[f] : String(body[f]).split(',').map((s) => s.trim()).filter(Boolean);
       else o[f] = str(body[f], f, { required: f === 'name' });
+      if (f === 'color' && o[f] && !/^#[0-9a-f]{6}$/i.test(o[f])) throw new HttpError(400, 'Choose a colour');
     }
     return o;
   };

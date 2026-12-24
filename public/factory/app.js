@@ -76,7 +76,7 @@ async function readSheet(now) {
   const was = me.sheet.changed, r = await api('/sync', { now }); await refreshMe(); if (!me) return; $$('[data-ago]').forEach((x) => { x.textContent = ago(); });
   if (now) toast(r.error || 'The sheet is up to date'); if ((now || me.sheet.changed !== was) && free()) render();
 }
-async function leave() { try { await api('/logout', {}); } catch { /* the page is left anyway */ } me = null; root.dataset.at = ''; history.replaceState(null, '', location.pathname); signIn(); }
+async function leave() { try { await api('/logout', {}); } catch (e) { if (e.status !== 401) { toast('This phone is still signed in. Check the internet and try again.'); return me ? undefined : start(); } } me = null; root.dataset.at = ''; history.replaceState(null, '', location.pathname); signIn(); }
 
 /* ---------- sign-in ---------- */
 const NAMES = { production: ['Production', 'Orders, workers, godown, expenses', 'factory'], finance: ['Finance', 'Money in, money out', 'rupee'], admin: ['Admin', 'Everything', 'sparkle'] };
@@ -102,7 +102,7 @@ async function signIn() {
     f.onsubmit = (e) => { e.preventDefault(); busy($('.dark', f), async () => {
       $('#no', f).textContent = ''; let loc = null; try { loc = await where(); } catch (x) { if (must) { $('#no', f).textContent = `${x.message} ${x.blocked ? how() : ''}`; return; } }
       const name = f.name.value.trim(), nick = f.device.value.trim();
-      try { const x = await api('/login', { role, email: f.email?.value, pin: f.pin?.value, key, name, device: nick === phone ? phone : `${nick} (${phone})`.slice(0, 60), dev: ls('dev'), loc }); ls('name', name); if (byMail) ls('email', f.email.value.trim()); ls('device', nick); ls('dev', x.dev); located = Date.now(); p.close(); await start(); if (needsSetup(me)) setup(me); }
+      try { const x = await api('/login', { role, email: f.email?.value, pin: f.pin?.value, key, name, device: nick === phone ? phone : `${nick} (${phone})`.slice(0, 60), dev: ls('dev'), loc }); ls('name', name); if (byMail) ls('email', f.email.value.trim()); ls('device', nick); ls('dev', x.dev); if (byMail) localStorage.removeItem('raajply-link'); located = Date.now(); p.close(); await start(); if (needsSetup(me)) setup(me); }
       catch (x) { if (f.pin) { f.pin.value = ''; f.pin.focus(); } $('#no', f).textContent = x.message; }
     }); };
   }; });

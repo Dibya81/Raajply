@@ -137,6 +137,11 @@ test('stock: sheet rows after the day of a count still move it', () => {
   assert.equal(C.stock(s, a).total, 56);
 });
 
+test('stock: without the sheet, adding and selling still move it', () => {
+  const l = { item: 'PLY', th: '18 MM', size: '8×4' }, a = { orders: [], status: {}, adds: [{ ...l, n: 40, date: '2026-12-18', at: 2 }], sales: [{ id: 1, dc: '1', date: '2026-12-18', at: 3, party: PA, lines: [{ ...l, n: 30 }] }], counts: { [BIG]: { date: '2026-12-18', at: 1, lines: [{ n: 100 }] } } };
+  assert.equal(C.stock({ inward: [], orders: [], sales: [] }, a).total, 110);
+});
+
 test('delivered pressed again after a count does not take the sheets out twice', async () => {
   const o = await order(PA, 3); await step(o, 'Delivered'); await count({ n: 50 });
   await step(o, 'Delivered');
@@ -156,6 +161,9 @@ test('wages: hour, day, week, month, half days, and old marks keep the old rate'
   await post('/marks', { marks: [{ id: d, date: '2026-12-17', s: 'P' }, { id: w, date: '2026-12-17', s: 'A' }] });
   const x = await get(`/worker?id=${d}&month=2026-12`); assert.deepEqual([x.pay, x.days], [600 + 300 + 800, 2.5]);
   assert.equal(await wages('2026-12-17'), 800);
+  await post('/marks', { marks: [{ id: d, date: '2026-12-16', s: 'P' }] }, 'production'); assert.equal((await get(`/worker?id=${d}&month=2026-12`)).pay, 600 + 600 + 800, 'a corrected day keeps the rate it had');
+  const log = (await get('/admin')).log; assert.ok(log.some((x) => /older days: Worker D on 16-12-2026, half day to present/.test(x.what))); assert.ok(log.some((x) => /Worker D, pay ₹600 a day to ₹800 a day/.test(x.what)));
+  await post('/marks', { marks: [{ id: d, date: '2026-12-16', s: 'H' }] });
   await post('/workers/remove', { id: d }); assert.equal(await wages('2026-12-15'), 2600, 'work already done is still paid');
   await refused(400, '/marks', { marks: [{ id: h, date: '2026-12-19', s: 'P' }] });
 });
@@ -185,7 +193,9 @@ test('parties: what is owed counts from the balance that was set', async () => {
 test('an order delivered later on the day the balance was set is owed', async () => {
   await post('/parties/balance', { party: PA, amount: 1000 }); await tick();
   const o = await order(PA, 1); await step(o, 'Delivered'); await post('/bills/amount', { key: o.key, total: 700 });
-  assert.equal((await get('/parties')).find((p) => p.party === PA).owes, 1700);
+  const owes = async () => (await get('/parties')).find((p) => p.party === PA).owes; assert.equal(await owes(), 1700);
+  for (const b of [{ undo: true }, { status: 'Ready' }, { status: 'Closed' }]) await refused(403, '/orders/status', { key: o.key, ...b }, 'production'); assert.equal(await owes(), 1700, 'Production cannot take an amount out');
+  await post('/orders/status', { key: o.key, undo: true }, 'finance'); const said = async (who) => (await get('/alerts', who))[0].what; assert.match(await said('admin'), /₹700 no longer counts/); assert.doesNotMatch(await said('production'), /700/); await step(o, 'Delivered');
 });
 
 test('expenses: raw, store and machine costs reach finance', async () => {
@@ -200,6 +210,8 @@ test('expenses: raw, store and machine costs reach finance', async () => {
 
 test('dates that do not exist are refused', async () => {
   await refused(400, '/expenses', { type: 'raw', cat: 'Logs', amount: 1, date: '2026-02-31' });
+  await refused(400, '/analytics?from=2026-01-01&to=9999-12-31'); await get('/analytics?from=2026-04-01&to=2027-03-31');
+  for (const dr of ['__proto__', 'constructor', 'toString']) await refused(400, '/journal', { dr, cr: 'Cash', amount: 1, text: 'x' }, 'finance'); await get('/parties');
 });
 
 test('roles: each person only reaches their own pages', async () => {
@@ -352,6 +364,24 @@ test('PIN: old and forged cookies stop working, five wrong tries lock', async (t
   restart(); assert.match((await enter('finance', { pin: '135790ab' })).data.error, /Too many/, 'a restart does not unlock');
   const real = Date.now, m = t.mock.method(Date, 'now', () => real() + 61e3); good(await enter('finance', { pin: '135790ab' })); m.mock.restore();
   await post('/pins', { role: 'finance', pin: '864290ab' }); assert.equal((await call('GET', '/me', null, first.cookie)).status, 401, 'a new PIN signs out the old one');
+});
+
+test('login: strangers cannot lock a known phone, old copies of a cookie stay dead, refusals save nothing', async (t) => {
+  const pin = '753190ab', bad = '000090ab', far = Date.now, book = path.join(dir, 'factory', 'app.json'), size = () => fs.statSync(book).mtimeMs; await post('/pins', { role: 'finance', pin });
+  const at = far() + 3600e3, m = t.mock.method(Date, 'now', () => at + (far() % 1000)); try {
+    const one = await enter('finance', { pin }), dev = one.data.dev; good(one);
+    for (let i = 0; i < 5; i++) await enter('finance', { pin: bad }); assert.match((await enter('finance', { pin })).data.error, /Too many/);
+    const was = size(); assert.equal((await enter('finance')).status, 401); assert.equal((await enter('finance', { pin })).status, 401); assert.equal(size(), was, 'nothing was saved');
+    const two = await enter('finance', { pin, dev }); good(two); assert.equal((await call('GET', '/me', null, one.cookie)).status, 401, 'the earlier cookie ended'); good(await call('GET', '/me', null, two.cookie));
+    good(await call('POST', '/logout', {}, two.cookie)); const three = await enter('finance', { pin, dev }); good(three); for (const x of [one, two]) assert.equal((await call('GET', '/me', null, x.cookie)).status, 401); good(await call('GET', '/me', null, three.cookie));
+    for (let i = 0; i < 5; i++) await enter('finance', { pin: bad, dev }); assert.match((await enter('finance', { pin, dev })).data.error, /Too many/, 'a known phone has its own limit');
+  } finally { m.mock.restore(); }
+  const l = await post('/idno', { id: (await get('/workers')).list.find((w) => w.name === 'Worker G').id, rid: 'same-rid' }); assert.ok(l.no); assert.deepEqual((await call('POST', '/alerts/read', { rid: 'same-rid' }, 'production')).data, {}); assert.ok(!JSON.stringify(JSON.parse(fs.readFileSync(book)).done).includes(l.no));
+});
+
+test('login history: many wrong tries do not push out the real ones', async (t) => {
+  const f = path.join(dir, 'factory', 'app.json'), x = JSON.parse(fs.readFileSync(f)); x.logins = [...Array.from({ length: 300 }, (_, i) => ({ at: 9e12 - i, kind: 'wrong', role: 'finance', name: 'S', model: 'S' })), { at: 1, kind: 'login', role: 'admin', name: 'Real one', model: 'R' }]; fs.writeFileSync(f, JSON.stringify(x)); restart();
+  await enter('finance', { pin: '000090ab' }); const l = (await get('/logins')).logins; assert.ok(l.some((y) => y.name === 'Real one')); assert.ok(l.filter((y) => y.kind === 'wrong').length <= 50);
 });
 
 test('what was typed is still there after a restart', async () => {

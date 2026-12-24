@@ -35,6 +35,9 @@ function md(db, t, week) {
   return { trends, daily: { made: { today: made(t), yesterday: made(y, y), week: made(week[0]) }, sent: { today: sent(t), yesterday: sent(y, y), week: sent(week[0]) }, short: { count: short.length, names: short.slice(0, 3) } } };
 }
 
+/** Who may read which kind of line in the history. Anything not named here needs audit.view. */
+const SEES = { 'Sales order': 'sales.view', Enquiry: 'sales.view', Dispatch: 'dispatch.view', 'Production batch': 'production.view', 'Log arrival': 'yard.view', 'Stock count': 'inventory.view', 'Stock transfer': 'inventory.view', 'Stock adjustment': 'inventory.view', 'Store issue': 'stores.view', 'Store item': 'stores.view', 'Store purchase': 'stores.view', Invoice: 'finance.view', Receipt: 'finance.view', Expense: 'finance.view', 'Supplier payment': 'finance.view', 'Tally export': 'finance.view' };
+
 module.exports = function register(r) {
   r.get('/api/dashboard', 'dashboard', ({ user }) => {
     const db = store.get();
@@ -129,7 +132,7 @@ module.exports = function register(r) {
     if (can(user, 'inventory.edit')) { const ci = plant.countInfo(); if (ci.dueToday) alerts.push({ level: 'warn', title: 'Stock count due today', sub: 'Count the plywood in the godown and enter it (Mon & Thu)', href: '#/inventory?tab=count' }); }
     if (can(user, 'stores.view')) { const low = plant.storeSummary().filter((i) => i.status !== 'OK'); if (low.length) alerts.push({ level: 'warn', title: `${low.length} store item${low.length > 1 ? 's' : ''} running low`, sub: low.slice(0, 3).map((i) => i.name.split(' (')[0]).join(', '), href: '#/stores' }); }
     if (can(user, 'tally.export')) { const n = db.invoices.filter((i) => !i.tally).length + db.receipts.filter((x) => !x.tally).length + db.purchaseBills.filter((x) => !x.tally).length; if (n) alerts.push({ level: 'info', title: `${n} entries not yet in Tally`, sub: 'Send this week\'s sales, receipts and purchases to Tally', href: '#/finance?tab=tally' }); }
-    if (can(user, ['sales.view', 'finance.view'])) fin.distributorSummaries().filter((x) => x.overLimit).slice(0, 3).forEach((x) => alerts.push({ level: 'bad', title: `${x.name} is over credit limit`, sub: `${x.creditUsedPct}% of ₹${(x.creditLimit / 100000).toFixed(0)} L used`, href: `#/distributors/${x.id}` }));
+    if (can(user, 'finance.view')) fin.distributorSummaries().filter((x) => x.overLimit).slice(0, 3).forEach((x) => alerts.push({ level: 'bad', title: `${x.name} is over credit limit`, sub: `${x.creditUsedPct}% of ₹${(x.creditLimit / 100000).toFixed(0)} L used`, href: `#/distributors/${x.id}` }));
     if (can(user, 'sales.approve')) { const n = db.orders.filter((o) => o.status === 'Pending approval').length; if (n) alerts.push({ level: 'info', title: `${n} order${n > 1 ? 's' : ''} to approve`, sub: 'Sales orders waiting for approval', href: '#/orders?status=Pending approval' }); }
     if (can(user, 'dispatch.view')) { const n = db.orders.filter((o) => o.status === 'Approved').length; if (n) alerts.push({ level: 'info', title: `${n} order${n > 1 ? 's' : ''} ready to dispatch`, sub: 'Approved and waiting for a truck', href: '#/dispatch' }); }
     if (can(user, 'inventory.view')) { const low = stock.productSummary().filter((p) => p.status !== 'OK' && p.reorder); if (low.length) alerts.push({ level: 'warn', title: `${low.length} products below reorder level`, sub: low.slice(0, 3).map((p) => p.name).join(', ') + (low.length > 3 ? '…' : ''), href: '#/inventory?tab=stock' }); }
@@ -137,7 +140,7 @@ module.exports = function register(r) {
     if (can(user, 'yard.view')) { const old = db.logs.filter((l) => l.status === 'In yard' && daysBetween(l.receivedOn, t) > 45).length; if (old) alerts.push({ level: 'info', title: `${old} logs older than 45 days`, sub: 'Use them first to avoid splits and fungus', href: '#/yard?tab=logs' }); }
     out.alerts = alerts.slice(0, 7);
 
-    out.activity = db.audit.slice(-8).reverse().map((a) => ({ ts: a.ts, user: userName(U, a.userId), action: a.action, entity: a.entity, entityId: a.entityId, summary: a.summary }));
+    out.activity = db.audit.filter((a) => can(user, 'audit.view') || (SEES[a.entity] && can(user, SEES[a.entity]))).slice(-8).reverse().map((a) => ({ ts: a.ts, user: userName(U, a.userId), action: a.action, entity: a.entity, entityId: a.entityId, summary: a.summary }));
     return out;
   });
 };

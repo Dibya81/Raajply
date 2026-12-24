@@ -39,7 +39,7 @@ async function read() {
   if (!cloud) { cur ||= { rev: 0, data: fresh(readJson('app.json')) }; }
   else {
     const h = (await head().get()).data() || { rev: 0, parts: {} };
-    if (!cur || cur.rev !== h.rev) cur = await db().runTransaction(async (tx) => { const x = (await tx.get(head())).data() || { rev: 0, parts: {} }; return { rev: x.rev, parts: x.parts, data: fresh(await fromCloud(tx, x.parts)) }; }, { readOnly: true });
+    if (!cur || cur.rev !== h.rev) cur = await db().runTransaction(async (tx) => { const x = (await tx.get(head())).data() || { rev: 0, parts: {} }; return { rev: x.rev, parts: x.parts, day: x.day, data: fresh(await fromCloud(tx, x.parts)) }; }, { readOnly: true });
   }
   if (!cur.data.secret || !cur.data.vapid) await change((d) => { d.secret ||= crypto.randomBytes(32).toString('hex'); d.vapid ||= require('./push').keys(); return { files: [] }; });
   return cur.data;
@@ -60,19 +60,26 @@ async function save(fn) {
     const parts = { ...base.parts }, writes = [];
     for (const k of Object.keys(draft)) { const t = JSON.stringify(draft[k]); if (parts[k] && t === JSON.stringify(base.data[k])) continue; const l = pieces(k, t); parts[k] = l.length; writes.push(...l); }
     const rev = base.rev + 1, day = today();
+    // Before the first change of a day, keep a copy of how everything was. On its own, in small steps, so a big book fits
+    if (base.rev && base.day !== day && !(await backup(base, day))) continue;
     const ok = await db().runTransaction(async (tx) => {
       const h = (await tx.get(head())).data() || { rev: 0 }; if (h.rev !== base.rev) return false;
-      // Before the first change of a day, keep a copy of how everything was
-      if (h.rev && h.day !== day) { const l = pieces('x', JSON.stringify(base.data)); l.forEach(([, x], i) => tx.set(db().doc(`${BOOK}Backups/${day}~${i}`), { ...x, of: l.length })); }
       for (const [ref, x] of writes) tx.set(ref, x);
       for (const [n, buf] of r.files) tx.set(db().doc(`factoryFiles/${n}`), { data: buf });
       tx.set(head(), { rev, parts, day }); return true;
     });
-    if (ok) { cur = { rev, parts, data: draft }; return r.out; }
+    if (ok) { cur = { rev, parts, day, data: draft }; return r.out; }
   }
   throw new Error('Too many people saving at once');
 }
-async function load() { if (cur) return; if (!cloud) { cur = { rev: 0, data: fresh(readJson('app.json')) }; return; } cur = await db().runTransaction(async (tx) => { const x = (await tx.get(head())).data() || { rev: 0, parts: {} }; return { rev: x.rev, parts: x.parts, data: fresh(await fromCloud(tx, x.parts)) }; }, { readOnly: true }); }
+/** False: somebody saved in between, so this copy is old. Two servers that both get here write the same copy. */
+async function backup(base, day) {
+  if ((await head().get()).data()?.rev !== base.rev) return false;
+  const l = pieces('x', JSON.stringify(base.data));
+  for (let i = 0; i < l.length; i += 4) { const w = db().batch(); l.slice(i, i + 4).forEach(([, x], j) => w.set(db().doc(`${BOOK}Backups/${day}~${i + j}`), { ...x, of: l.length })); await w.commit(); }
+  return true;
+}
+async function load() { if (cur) return; if (!cloud) { cur = { rev: 0, data: fresh(readJson('app.json')) }; return; } cur = await db().runTransaction(async (tx) => { const x = (await tx.get(head())).data() || { rev: 0, parts: {} }; return { rev: x.rev, parts: x.parts, day: x.day, data: fresh(await fromCloud(tx, x.parts)) }; }, { readOnly: true }); }
 
 async function readFile(n) {
   if (cloud) { const d = await db().doc(`factoryFiles/${n}`).get(); return d.exists ? Buffer.from(d.data().data) : null; }

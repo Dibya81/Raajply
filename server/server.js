@@ -76,7 +76,8 @@ function readBody(req) {
 }
 
 function serveStatic(req, res, pathname) {
-  let rel = decodeURIComponent(pathname);
+  let rel; try { rel = decodeURIComponent(pathname); } catch { rel = '\0'; }
+  if (rel.includes('\0')) return send(req, res, 400, { error: 'Bad address' });
   // "/" is the company website; the software lives at /app (any other page path also opens the app).
   if (rel === '/') rel = '/site/index.html';
   else if (/^\/classic(\/|$)/.test(rel)) rel = '/classic/index.html'; // the earlier, bigger version
@@ -89,18 +90,18 @@ function serveStatic(req, res, pathname) {
   });
 }
 
-/** The request handler on its own, so it can run as a serverless function (see api/index.js). */
-function createHandler() {
+/** The request handler on its own, so it can run as a serverless function (see api/index.js). factory: false leaves the factory app out. */
+function createHandler({ factory = true } = {}) {
   if (!store.isCloud()) store.load();
   const router = buildRouter();
   return async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
+    let url; try { url = new URL(req.url, 'http://localhost'); } catch { return send(req, res, 400, { error: 'Bad address' }); }
     const { pathname } = url;
     if (!pathname.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(req, res, 405, { error: 'Method not allowed' });
       return serveStatic(req, res, pathname);
     }
-    if (pathname.startsWith('/api/f/')) return require('./factory').handle(req, res, pathname, Object.fromEntries(url.searchParams));
+    if (factory && pathname.startsWith('/api/f/')) return require('./factory').handle(req, res, pathname, Object.fromEntries(url.searchParams));
     const started = Date.now();
     try {
       const m = router.match(req.method, pathname);
@@ -130,7 +131,9 @@ function createHandler() {
 }
 
 function createServer() {
-  return http.createServer(createHandler());
+  const handler = createHandler();
+  // One bad request must never stop the server for everybody
+  return http.createServer((req, res) => { handler(req, res).catch((e) => { console.error('[error]', e); if (!res.headersSent) send(req, res, 500, { error: 'Something went wrong on the server' }); else res.end(); }); });
 }
 
 function start(port = Number(process.env.PORT) || 4000) {

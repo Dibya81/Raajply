@@ -26,7 +26,7 @@ Project: `raajply-ac7ff` · region `asia-south1` (Mumbai)
    ERP_OWNER_EMAIL=<the Managing Director's email>
    ERP_WEB_API_KEY=<web API key>
    ```
-5. `firebase deploy`
+5. `scripts/deploy-live.sh` (see `docs/FACTORY.md` for the settings file it needs)
 6. Authentication → Users → **Add user** with the owner's email and any long password.
 7. Open `/app`, type that email, tap **First time here, or forgot your password?** and follow the emailed link. The first sign-in creates the Managing Director account. The emailed link is what proves the address, so this step cannot be skipped.
 8. In the software: Company settings (GSTIN, address, opening bank and cash), then Masters (rates, suppliers, distributors), then Users & history → **Add user** for staff.

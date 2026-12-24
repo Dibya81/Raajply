@@ -96,8 +96,8 @@ module.exports = function register(r) {
       store.save();
       return { uid: u.uid, changed: before.active !== u.active, active: u.active, user: safe(u) };
     });
-    // Our own record above already decides who gets in; this also closes the Firebase account.
-    if (out.changed) await firebase.setDisabled(out.uid, !out.active);
+    // Our own record decides who gets in here. The Firebase account is shared with the factory app, so it is never closed.
+    if (out.changed && out.active) await firebase.enable(out.uid);
     return out.user;
   }));
 };

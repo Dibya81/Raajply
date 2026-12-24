@@ -25,7 +25,7 @@ module.exports = function register(r) {
     const payablesDue7 = round0(sum(db.purchaseBills.filter((b) => bills[b.id].balance > 0 && b.dueDate <= addDays(t, 7)), (b) => bills[b.id].balance));
     const months = fin.monthly(6);
     const cur = months[months.length - 1];
-    const expByCat = {};
+    const expByCat = Object.create(null);
     db.expenses.filter((e) => e.date.startsWith(month)).forEach((e) => { expByCat[e.category] = (expByCat[e.category] || 0) + e.amount; });
     return {
       month, revenueMonth: cur.revenue, collectionsMonth: cur.collections, expensesMonth: cur.expenses, purchasesMonth: cur.purchases,
@@ -90,7 +90,8 @@ module.exports = function register(r) {
     if (amount > st.balance) throw new HttpError(400, `Bill balance is only ₹${st.balance.toLocaleString('en-IN')}`);
     if (amount > LARGE_PAYMENT && !can(user, 'finance.approve')) throw new HttpError(403, `Payments above ₹${LARGE_PAYMENT.toLocaleString('en-IN')} need the MD`);
     const mode = ['Bank (RTGS)', 'Bank (NEFT)', 'UPI', 'Cheque', 'Cash'].includes(body.mode) ? body.mode : 'Bank (NEFT)';
-    if (mode === 'Cash' && amount > 10000) throw new HttpError(400, 'Cash payments above ₹10,000 to one party in a day are disallowed (Income Tax s.40A(3))');
+    const party = (x) => x.supplierId || x.party, cashToday = sum(db.supplierPayments.filter((x) => x.mode === 'Cash' && x.date === today() && party(x) === party(b)), (x) => x.amount);
+    if (mode === 'Cash' && cashToday + amount > 10000) throw new HttpError(400, 'Cash payments above ₹10,000 to one party in a day are disallowed (Income Tax s.40A(3))');
     const no = store.nextNo('PAY', 'PAY');
     const p = { id: no, no, date: today(), supplierId: b.supplierId, party: b.party, billId: b.id, amount, mode, ref: str(body.ref, 'Reference', { required: mode !== 'Cash', max: 60 }) || 'Cash', userId: user.id };
     db.supplierPayments.push(p);

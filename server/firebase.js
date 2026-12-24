@@ -22,7 +22,8 @@ async function verify(token) {
 
 /**
  * Sign-in account for a new staff member. They choose their own password from an emailed link.
- * If the email was already registered by someone, that password stops working.
+ * If the email was already registered but never confirmed, that password stops working. A confirmed account
+ * keeps its password and sessions: it may be the Admin of the factory app, who uses the same sign-in.
  */
 async function createAccount(email, name) {
   const password = crypto.randomBytes(24).toString('base64url');
@@ -30,12 +31,13 @@ async function createAccount(email, name) {
     if (e.code === 'auth/invalid-email') throw new HttpError(400, 'Please enter a valid email address');
     if (e.code !== 'auth/email-already-exists') throw e;
     const u = await auth().getUserByEmail(email);
-    await auth().updateUser(u.uid, { password, disabled: false, displayName: name });
-    await auth().revokeRefreshTokens(u.uid);
+    if (!u.emailVerified) { await auth().updateUser(u.uid, { password, disabled: false, displayName: name }); await auth().revokeRefreshTokens(u.uid); }
+    else if (u.disabled) await auth().updateUser(u.uid, { disabled: false });
     return { uid: u.uid, created: false };
   }
 }
-async function setDisabled(uid, disabled) { await auth().updateUser(uid, { disabled }); if (disabled) await auth().revokeRefreshTokens(uid); }
+/** Opens an account that an earlier version of this software had switched off. */
+async function enable(uid) { await auth().updateUser(uid, { disabled: false }); }
 const removeAccount = (uid) => auth().deleteUser(uid);
 
-module.exports = { db, Timestamp, verify, createAccount, setDisabled, removeAccount };
+module.exports = { db, Timestamp, verify, createAccount, enable, removeAccount };

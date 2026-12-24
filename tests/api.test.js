@@ -163,6 +163,29 @@ test('order in sheets → billed per sq ft → own truck → GST invoice → rec
   assert.equal((await post('/api/finance/receipts', { distributorId: d.id, amount: 250000, mode: 'Cash' }, 'accounts')).status, 400, 's.269ST');
 });
 
+test('by-products: only left-overs, and no more than the logs can give', async () => {
+  const log = (await get('/api/yard/logs', 'production')).data, l = (Array.isArray(log) ? log : log.rows || log.logs).find((x) => x.status === 'In yard');
+  const wo = (await post('/api/production/work-orders', { species: l.species || l.speciesId, logIds: [l.id] }, 'production')).data, of = async (id) => (await get('/api/inventory/stock')).data.products.find((p) => p.id === id).total;
+  const before = await of('MR-18'), out = (byproducts) => post(`/api/production/work-orders/${wo.id}/output`, { veneerCft: wo.inputCft, outputs: [{ productId: 'MR-18', qty: 1 }], byproducts }, 'production');
+  assert.equal((await out([{ productId: 'MR-18', qty: 500 }])).status, 400); assert.equal((await out([{ productId: 'BYP-CORE', qty: 5000 }])).status, 400); assert.equal(await of('MR-18'), before);
+  assert.equal((await out([{ productId: 'BYP-CORE', qty: 1 }])).status, 200);
+});
+
+test('a bad address or name does no harm', async () => {
+  const http = require('http'), { port } = server.address(), raw = (p) => new Promise((ok, no) => http.get({ host: '127.0.0.1', port, path: p }, (r) => { r.resume(); ok(r.statusCode); }).on('error', no));
+  for (const p of ['/%ff', '/x%00.js', '//']) assert.equal(await raw(p), 400, p); assert.equal(await raw('/api/health'), 200);
+  for (const category of ['__proto__', 'constructor']) assert.equal((await post('/api/finance/expenses', { category, description: 'Test', amount: 100, mode: 'Bank' }, 'accounts')).status, 200);
+  for (const p of ['pnl', 'trial-balance', 'tds', 'ageing', 'summary']) assert.equal((await get(`/api/finance/statements/${p}`, 'accounts')).status, 200, p);
+  assert.ok((await get('/api/finance/overview', 'accounts')).data.expensesByCategory.some((x) => x.category === '__proto__')); assert.deepEqual(Object.keys(Object.prototype), []);
+  const s = (await get('/api/masters')).data.species[0]; assert.equal((await call('PUT', `/api/masters/species/${s.id}`, { color: '"/><h1>x' }, 'accounts')).status, 400);
+  const d = (await get('/api/dashboard', 'production')).data; assert.ok(!d.activity.some((x) => ['Expense', 'Receipt', 'Supplier payment', 'Invoice'].includes(x.entity))); assert.ok((await get('/api/dashboard')).data.activity.some((x) => x.entity === 'Expense'));
+});
+
+test('cash to one supplier in a day is added up', async () => {
+  const b = (await get('/api/finance/purchase-bills', 'accounts')).data.find((x) => x.balance > 20000), pay = (amount) => post('/api/finance/supplier-payments', { billId: b.id, amount, mode: 'Cash' }, 'accounts');
+  assert.equal((await pay(6000)).status, 200); assert.equal((await pay(6000)).status, 400); assert.equal((await pay(4000)).status, 200);
+});
+
 test('credit limit: order beyond limit goes on hold; only the MD can release it', async () => {
   const dists = (await get('/api/distributors', 'accounts')).data;
   const stock = (await get('/api/inventory/stock')).data.products;

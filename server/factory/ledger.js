@@ -8,7 +8,7 @@ const monthEnd = (m) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 0)).toISO
 function journal(s, a, today) {
   const J = [], types = Object.fromEntries(C.types(a).map((t) => [t.key, t.name])), put = (date, at, text, lines, more = {}) => J.push({ date, at, text, lines: lines.filter((l) => l.dr || l.cr), ...more });
   const dr = (ac, n) => ({ ac, dr: n, cr: 0 }), cr = (ac, n) => ({ ac, dr: 0, cr: n });
-  const before = {}; // what each party owed from entries that are already inside the balance someone set
+  const before = Object.create(null); // what each party owed from entries that are already inside the balance someone set
   const skip = (x) => { const b = a.balances[x.party]; return b && (x.source === 'sheet' ? x.date <= b.date : x.at <= b.at || x.date < b.date); };
   for (const b of C.bills(s, a)) {
     if (!b.total) continue; if (skip(b)) before[b.party] = (before[b.party] || 0) + b.total;
@@ -23,7 +23,7 @@ function journal(s, a, today) {
   return J.sort((x, y) => x.date.localeCompare(y.date) || x.at - y.at).map((j, i) => ({ no: i + 1, ...j }));
 }
 function ledger(s, a, from, to, today) {
-  const J = journal(s, a, today), A = {}, parties = new Set([...C.bills(s, a).map((b) => b.party), ...a.payments.map((p) => p.party), ...Object.keys(a.balances), ...(s.lists.party || []), ...(a.lists.party || [])]);
+  const J = journal(s, a, today), A = Object.create(null), parties = new Set([...C.bills(s, a).map((b) => b.party), ...a.payments.map((p) => p.party), ...Object.keys(a.balances), ...(s.lists.party || []), ...(a.lists.party || [])]);
   const group = (n) => (n === CASH || n === BANK ? 'Cash and bank' : n === SALES ? 'Income' : n === GST || n === DUE ? 'To be paid' : parties.has(n) ? 'Parties' : n === WAGES || n.includes(': ') ? 'Costs' : 'Other');
   const T = (n) => (A[n] ||= { ac: n, group: group(n), open: 0, dr: 0, cr: 0 });
   for (const j of J) for (const l of j.lines) { if (j.date > to) continue; const t = T(l.ac); if (j.date < from) t.open += l.dr - l.cr; else { t.dr += l.dr; t.cr += l.cr; } }

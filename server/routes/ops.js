@@ -189,13 +189,19 @@ module.exports = function register(r) {
       return { p, qty, cft };
     });
     if (outCft > veneer * 1.05) throw new HttpError(400, `Sheets made (${round2(outCft)} CFT) can't be more than the veneer produced (${veneer} CFT)`);
+    // Left-overs only: finished sheets go in the list above, where they are checked against the veneer
+    const most = { Nos: w.logIds.length * 4, Kg: Math.ceil(w.inputCft * 35), CFT: w.inputCft }, seen = new Set();
+    const left = (body.byproducts || []).filter((x) => Number(x.qty) > 0).map((b) => {
+      const p = find('products', b.productId, 'By-product');
+      if (p.category !== 'By-products') throw new HttpError(400, `${p.name} is not a by-product. Enter it with the sheets made`);
+      if (seen.has(p.id)) throw new HttpError(400, `${p.name} is added twice`); seen.add(p.id);
+      return { p, qty: num(b.qty, `${p.name} quantity`, { min: 0, max: most[p.unit] ?? w.inputCft }) };
+    });
     for (const { p, qty, cft } of rows) {
       w.outputs.push({ productId: p.id, qty, unit: p.unit, cft });
       stock.post({ ts, date: t, type: 'PROD_OUT', itemType: 'product', itemId: p.id, qty, unit: p.unit, location: p.location, ref: w.no, refType: 'workOrder', userId: user.id, note: 'Sheets pressed & finished' });
     }
-    for (const b of (body.byproducts || []).filter((x) => Number(x.qty) > 0)) {
-      const p = find('products', b.productId, 'By-product');
-      const qty = num(b.qty, `${p.name} quantity`, { min: 0 });
+    for (const { p, qty } of left) {
       w.byproducts.push({ productId: p.id, qty, unit: p.unit });
       stock.post({ ts, date: t, type: 'BYPRODUCT', itemType: 'product', itemId: p.id, qty, unit: p.unit, location: p.location, ref: w.no, refType: 'workOrder', userId: user.id, note: 'By-product' });
     }

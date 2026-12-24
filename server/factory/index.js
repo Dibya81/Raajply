@@ -34,8 +34,9 @@ const words = (x, role) => (role === 'production' && x.pro) || x.what;
 const NAME = { production: 'Production', finance: 'Finance', admin: 'Admin', sheet: 'Google Sheet' };
 /** Send the notifications. Phones that have switched them off are forgotten. */
 async function tell(list) {
-  const jobs = [], dead = [];
-  for (const x of list) for (const [k, d] of Object.entries(a.devices)) if (d.sub && d.ok && !d.blocked && d.st === stamp(d.role) && hears(x, d.role, k)) jobs.push(push.send(d.sub, a.vapid, { title: x.who ? `${x.who}, ${NAME[x.role]}` : NAME[x.role], body: words(x, d.role), go: x.go }).then((ok) => { if (!ok) dead.push([k, d.sub.endpoint]); }));
+  const jobs = [], dead = []; if (!list.length) return;
+  if (mail.on() && a.admin) adminFrom = await mail.since(a.admin.uid).catch(() => Infinity); // cannot ask: better no alert than one to an old phone
+  for (const x of list) for (const [k, d] of Object.entries(a.devices)) if (d.sub && inside(d) && hears(x, d.role, k)) jobs.push(push.send(d.sub, a.vapid, { title: x.who ? `${x.who}, ${NAME[x.role]}` : NAME[x.role], body: words(x, d.role), go: x.go }).then((ok) => { if (!ok) dead.push([k, d.sub.endpoint]); }));
   await Promise.all(jobs); if (dead.length) await change(() => { for (const [k, e] of dead) if (a.devices[k]?.sub?.endpoint === e) delete a.devices[k].sub; });
 }
 /** What is new in the Google Sheet since it was last read. */
@@ -68,7 +69,7 @@ function sync() {
 }
 
 /* ---------- checks ---------- */
-const str = (v, name, max = 80, need = true) => { v = String(v ?? '').trim().slice(0, max); if (need && !v) throw new Err(400, `${name} is missing`); return v; };
+const str = (v, name, max = 80, need = true) => { v = String(v ?? '').trim().slice(0, max); if (need && !v) throw new Err(400, `${name} is missing`); if (Object.hasOwn(Object.prototype, v)) throw new Err(400, `${name || 'This'} cannot be "${v}"`); return v; };
 const pos = (v, name, max = 1e9, zero = false) => { v = Number(v); if (!Number.isFinite(v) || v < 0 || (!zero && v === 0) || v > max) throw new Err(400, `Check the ${name}`); return v; };
 const whole = (v, name, zero) => { v = pos(v, name, 1e6, zero); if (!Number.isInteger(v)) throw new Err(400, `${name} must be a full number`); return v; };
 const date = (v, future = false) => { v = String(v || today()); if (!/^\d{4}-\d\d-\d\d$/.test(v) || Number.isNaN(Date.parse(v)) || new Date(v).toISOString().slice(0, 10) !== v) throw new Err(400, 'Check the date'); if (!future && v > today()) throw new Err(400, 'That day has not come yet'); return v; };
@@ -109,10 +110,12 @@ post('/orders', ALL, (b, role) => {
 });
 post('/orders/status', ALL, (b, role) => {
   const o = C.orders(s, a).find((x) => x.key === b.key); if (!o) throw new Err(404, 'This order is not there any more');
-  const was = a.status[o.key];
-  if (b.undo) { if (was?.prev) a.status[o.key] = was.prev; else delete a.status[o.key]; save(role, `Order ${o.no}: undone`, { to: BOTH, go: 'orders' }); return {}; }
+  const was = a.status[o.key], bill = o.whole && a.amounts[o.key]?.total, off = bill && (b.undo || b.status !== 'Delivered');
+  if (off && role === 'production') throw new Err(403, 'Finance must remove the amount of this delivery first');
+  const note = (t) => save(role, off ? `${t}. Its bill of ${rs(bill)} no longer counts` : t, { to: BOTH, go: 'orders', ...(off ? { pro: t } : {}) });
+  if (b.undo) { if (was?.prev) a.status[o.key] = was.prev; else delete a.status[o.key]; note(`Order ${o.no}: undone`); return {}; }
   const st = one(b.status, C.ORDER, 'step'); if (st === o.status || (o.done >= o.n && o.done)) return {}; // pressed twice, or already gone
-  a.status[o.key] = { s: st, date: today(), at: Date.now(), ...(was ? { prev: { s: was.s, date: was.date, at: was.at } } : {}) }; save(role, st === 'Closed' ? `Order ${o.no} of ${o.party} closed, the last ${o.left} sheets are not needed` : `Order ${o.no} of ${o.party}: ${st}`, { to: BOTH, go: 'orders' }); return {};
+  a.status[o.key] = { s: st, date: today(), at: Date.now(), ...(was ? { prev: { s: was.s, date: was.date, at: was.at } } : {}) }; note(st === 'Closed' ? `Order ${o.no} of ${o.party} closed, the last ${o.left} sheets are not needed` : `Order ${o.no} of ${o.party}: ${st}`); return {};
 });
 post('/orders/delete', ALL, (b, role) => {
   const o = a.orders.find((x) => x.key === b.key); if (!o) throw new Err(400, 'Orders from the sheet are removed in the sheet');
@@ -137,22 +140,25 @@ post('/workers', P, (b, role) => {
   const phone = str(b.phone, 'Phone', 15, false).replace(/[\s-]/g, ''); if (phone && !/^\+?\d{10,13}$/.test(phone)) throw new Err(400, 'Check the phone number');
   const v = { name: str(b.name, 'Name', 60), phone, team: one(b.team || 'Company', lists().team, 'team'), pay: one(b.pay, ['hour', 'day', 'week', 'month'], 'way of paying'), rate: pos(b.rate || 0, 'pay amount', 1e6, true), idType: type };
   const photo = keepPhoto('w', b.photo);
+  const old = w && (w.rate !== v.rate || w.pay !== v.pay) ? `, pay ${rs(w.rate)} a ${w.pay} to ${rs(v.rate)} a ${v.pay}` : '';
   if (!w) { w = { id: id(), joined: today() }; a.workers.push(w); }
   Object.assign(w, v, photo ? { photo } : {}, no ? { idNo: no } : type !== w.idType && !no ? { idNo: '' } : {}); if (!type) w.idNo = '';
-  save(role, `Worker saved: ${w.name}`); return { id: w.id };
+  save(role, `Worker saved: ${w.name}${old}`); return { id: w.id };
 });
 post('/workers/remove', P, (b, role) => { const w = a.workers.find((x) => x.id === Number(b.id)); if (!w) throw new Err(404, 'Worker not found'); w.gone = b.undo ? undefined : today(); save(role, `Worker ${b.undo ? 'brought back' : 'removed'}: ${w.name}`); return {}; });
 post('/idno', A, (q, role) => { if (!has('admin')) throw new Err(403, 'Set a password for Admin first, so nobody else can see ID numbers'); if (store.cloud && !mail.on() && openDay()) throw new Err(403, 'ID numbers can be seen once the days without login are over'); const w = a.workers.find((x) => x.id === Number(q.id)); if (!w) throw new Err(404, 'Worker not found'); save(role, `Looked at the ID of ${w.name}`); return { type: w.idType, no: w.idNo || '' }; });
 post('/marks', P, (b, role) => {
-  let n = 0;
+  const past = [], WORD = { P: 'present', H: 'half day', A: 'absent' }, word = (x) => (x ? WORD[x.s] + (x.h ? ` ${x.h} h` : '') : 'not marked'); let now = false;
   for (const m of (Array.isArray(b.marks) ? b.marks : []).slice(0, 2000)) {
     const d = date(m.date), w = a.workers.find((x) => x.id === Number(m.id)); if (!w) throw new Err(404, 'Worker not found');
-    const day = (a.att[d] ||= {}); n++;
-    if (!m.s) { delete day[w.id]; continue; }
-    const st = one(m.s, ['P', 'H', 'A'], 'mark'), h = w.pay === 'hour' ? (st === 'A' ? 0 : pos(m.h ?? (st === 'H' ? 4 : 8), 'hours', 24, true)) : undefined;
-    day[w.id] = { s: st, ...(h !== undefined ? { h } : {}), pay: w.pay, rate: w.rate }; // keep the rate of that day
+    const day = (a.att[d] ||= {}), was = day[w.id], tell = () => { if (d === today()) now = true; else if (word(was) !== word(day[w.id])) past.push(`${w.name} on ${d.split('-').reverse().join('-')}, ${word(was)} to ${word(day[w.id])}`); };
+    if (!m.s) { delete day[w.id]; tell(); continue; }
+    const { pay, rate } = was && d !== today() ? { pay: was.pay ?? w.pay, rate: was.rate ?? w.rate } : w; // an older day keeps the rate it had
+    const st = one(m.s, ['P', 'H', 'A'], 'mark'), h = pay === 'hour' ? (st === 'A' ? 0 : pos(m.h ?? (st === 'H' ? 4 : 8), 'hours', 24, true)) : undefined;
+    day[w.id] = { s: st, ...(h !== undefined ? { h } : {}), pay, rate }; tell();
   }
-  { const m = Object.values(a.att[today()] || {}); save(role, `Attendance: ${m.filter((x) => x.s !== 'A').length} here today, ${m.filter((x) => x.s === 'A').length} absent`, { join: 'att', go: 'workers' }); }; return {};
+  if (past.length) save(role, `Attendance of older days: ${past.slice(0, 6).join('; ')}${past.length > 6 ? `; and ${past.length - 6} more` : ''}`, { go: 'workers' });
+  if (now) { const m = Object.values(a.att[today()] || {}); save(role, `Attendance: ${m.filter((x) => x.s !== 'A').length} here today, ${m.filter((x) => x.s === 'A').length} absent`, { join: 'att', go: 'workers' }); } return {};
 });
 
 // Godown
@@ -170,7 +176,7 @@ post('/godown/count', P, (b, role) => {
 });
 
 // Expenses
-const range = (q) => { const from = date(q.from), to = date(q.to, true); if (from > to) throw new Err(400, 'The first day is after the last day'); return [from, to]; };
+const range = (q) => { const from = date(q.from), to = date(q.to, true); if (from > to) throw new Err(400, 'The first day is after the last day'); if (Date.parse(to) - Date.parse(from) > 3660 * 864e5) throw new Err(400, 'Choose at most ten years'); return [from, to]; };
 get('/expenses', ALL, (q) => { const [f, t] = range(q); return a.expenses.filter((e) => C.inR(e.date, f, t)).map((e) => ({ ...e, machineName: a.machines.find((m) => m.id === e.machine)?.name || '' })).sort((x, y) => y.date.localeCompare(x.date) || y.id - x.id); });
 post('/expenses', P, (b, role) => {
   const T = C.types(a), type = one(b.type, T.map((x) => x.key), 'type'), cat = one(b.cat, T.find((x) => x.key === type).items, 'category'), m = b.machine ? a.machines.find((x) => x.id === Number(b.machine) && !x.gone) : null;
@@ -202,7 +208,7 @@ post('/reports', P, (b, role) => {
   const type = one(b.type, Object.keys(SECTIONS), 'section'), L = lists(), v = { type, date: date(b.date), name: str(b.name, 'Name', 60, false), remarks: str(b.remarks, 'Remarks', 200, false), repair: b.repair ? whole(b.repair, 'Repair sheets') : 0 };
   if (type === 'godown') v.count = Object.fromEntries(GODOWN.map((k) => [k, whole(b.count?.[k] || 0, 'Each figure', true)]));
   else v.lines = list(b.lines, 60).map((l) => ({ th: type === 'taping' ? '' : one(l.th, L.th, 'thickness'), item: type === 'taping' ? '' : type === 'multi' ? one(l.item, ['Pine', 'Neem'], 'wood') : one(l.item, L.item, 'item'), size: one(l.size, L.size, 'size'), grade: l.grade ? one(l.grade, L.grade, 'grade') : '', face: l.face ? one(l.face, L.face, 'face') : '', n: whole(l.n, 'Number of pieces') }));
-  const x = keep('reports', b, role, v); save(role, `${SECTIONS[type]} report${v.lines ? `: ${C.sum(v.lines, (l) => l.n)} pieces` : ' saved'}`, { ...FIN, go: 'reports' }); return { id: x.id };
+  const x = keep('reports', b, role, v); save(role, `${SECTIONS[type]} report${v.lines ? `: ${C.sum(v.lines, (l) => l.n)} pieces` : ' saved'}${b.id ? ' (corrected)' : ''}`, { ...FIN, go: 'reports' }); return { id: x.id };
 });
 for (const [key, name] of [['press', 'Pressing report'], ['reports', 'Section report']]) post(`/${key}/delete`, P, (b, role) => { const x = a[key].find((y) => y.id === Number(b.id)); if (!x) throw new Err(404, 'Already removed'); recent(x, role); a[key] = a[key].filter((y) => y !== x); save(role, `${name} of ${x.date} removed`, { ...FIN, go: key }); return {}; });
 get('/wages', P, (q) => { const m = /^\d{4}-\d\d$/.test(q.month || '') ? q.month : today().slice(0, 7), out = {}; for (const [d, x] of Object.entries(a.att)) if (d.startsWith(m)) for (const [k, v] of Object.entries(x)) { const w = a.workers.find((y) => y.id === Number(k)); if (!w) continue; const o = (out[k] ||= { name: w.name, team: w.team, days: 0, hours: 0, pay: 0 }); o.days += v.s === 'P' ? 1 : v.s === 'H' ? 0.5 : 0; o.hours += v.h || 0; o.pay += C.earned(w, v); } return Object.values(out).sort((x, y) => x.name.localeCompare(y.name)); });
@@ -257,7 +263,7 @@ const dist = (p) => { if (!a.site || p?.lat == null) return null; const R0 = 637
 const far = (p) => { const m = dist(p); return m == null ? '' : m < 300 ? ', at the factory' : `, ${m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`} from the factory`; };
 get('/logins', A, (q, role, dev) => {
   const open = !has('admin'), spot = (x) => ({ dist: dist(x), acc: x.acc, ...(open || x.lat == null ? {} : { lat: x.lat, lon: x.lon }) }); // exact places only once Admin itself has a password
-  return { open, site: !!a.site, devices: Object.entries(a.devices).map(([k, d]) => ({ no: d.no, name: d.name, model: d.model, role: d.role, first: d.first, at: d.at, ok: !!d.ok && d.st === stamp(d.role), blocked: !!d.blocked, alerts: !!d.sub, me: k === dev, ...spot(d) })).sort((x, y) => y.at - x.at), logins: a.logins.slice(0, 200).map((x) => ({ at: x.at, kind: x.kind, role: x.role, no: x.no, name: x.name, model: x.model, ...spot(x) })) };
+  return { open, site: !!a.site, devices: Object.entries(a.devices).map(([k, d]) => ({ no: d.no, name: d.name, model: d.model, role: d.role, first: d.first, at: d.at, ok: inside(d), blocked: !!d.blocked, alerts: !!d.sub, me: k === dev, ...spot(d) })).sort((x, y) => y.at - x.at), logins: [...a.logins.filter((x) => x.kind === 'wrong').slice(0, 50), ...a.logins.filter((x) => x.kind !== 'wrong').slice(0, 150)].sort((x, y) => y.at - x.at).map((x) => ({ at: x.at, kind: x.kind, role: x.role, no: x.no, name: x.name, model: x.model, ...spot(x) })) };
 });
 post('/logins/device', A, (b, role, dev) => {
   const [k, d] = Object.entries(a.devices).find(([, x]) => x.no === Number(b.no)) || []; if (!d) throw new Err(404, 'This phone is not in the list any more'); if (k === dev) throw new Err(400, 'This is the phone you are using');
@@ -317,43 +323,50 @@ const openDay = () => !!process.env.FACTORY_OPEN_UNTIL && today() <= process.env
 const hasKey = (k) => !!k && [process.env.FACTORY_SETUP_KEY, process.env.FACTORY_LINK_KEY].some((x) => x && same(k, x));
 const mayEnter = (req, key) => !mail.on() && (local(req) || (openDay() && (!process.env.FACTORY_LINK_KEY || same(key || '', process.env.FACTORY_LINK_KEY))));
 const DAYS30 = 30 * 864e5, LOCATE = 12 * 36e5; // Production and Finance say where they are at least every 12 hours
-const cookieFor = (role, dev, secure) => { const x = `${role}.${dev}.${stamp(role)}.${Date.now() + DAYS30}`; return { 'Set-Cookie': `${COOKIE}=${x}.${sign(x)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure}` }; };
+/** sid is new at every sign-in, so a copy of an older cookie never works again. */
+const cookieFor = (role, dev, secure, sid) => { const x = `${role}.${dev}.${stamp(role)}${sid}.${Date.now() + DAYS30}`; return { 'Set-Cookie': `${COOKIE}=${x}.${sign(x)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure}` }; };
 function whoami(req) {
   const m = new RegExp(`(?:^|; *)${COOKIE}=([a-z]+)\\.([a-f0-9]{32})\\.(\\w+)\\.(\\d+)\\.([a-f0-9]{64})`).exec(req.headers.cookie || ''); if (!m) return null;
   const [, role, dev, st, exp, sig] = m, d = a.devices[dev];
-  if (!same(sig, sign(`${role}.${dev}.${st}.${exp}`)) || Number(exp) < Date.now() || !ALL.includes(role) || st !== stamp(role)) return null;
-  if (!d || !d.ok || d.blocked || d.role !== role) return null; // signed out or blocked by Admin
-  if (st === 'open' && (mail.on() || (!local(req) && !openDay()))) return null;
+  if (!same(sig, sign(`${role}.${dev}.${st}.${exp}`)) || Number(exp) < Date.now() || !ALL.includes(role)) return null;
+  if (!d || !d.ok || d.blocked || d.role !== role || !d.sid || st !== stamp(role) + d.sid) return null; // signed out, blocked by Admin, or from an earlier sign-in
+  if (stamp(role) === 'open' && (mail.on() || (!local(req) && !openDay()))) return null;
   return { role, dev, from: Number(exp) - DAYS30 };
 }
+let adminFrom = 0; // Admin sign-ins older than this no longer count, see mail.since
+/** Is this phone still signed in? The same rule as for its requests. */
+const inside = (d) => !!d.ok && !d.blocked && !!d.sid && d.st === stamp(d.role) && d.in > Date.now() - DAYS30 && (!viaMail(d.role) || d.in + 999 >= adminFrom);
 /** Where a phone is. need: refuse without it. */
 function place(l, need) {
   const lat = Number(l?.lat), lon = Number(l?.lon), acc = Number(l?.acc);
   if (l && l.lat != null && l.lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return { lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5, acc: Number.isFinite(acc) ? Math.min(1e6, Math.round(Math.abs(acc))) : null };
   if (need) throw new Err(400, 'Location is needed to enter. Allow it and try again.'); return null;
 }
-function visit(kind, role, d) { a.logins.unshift({ at: Date.now(), kind, role, no: d.no || null, name: d.name, model: d.model, ...(d.lat != null ? { lat: d.lat, lon: d.lon, acc: d.acc } : {}) }); if (a.logins.length > 600) a.logins.length = 600; }
+function visit(kind, role, d) { a.logins.unshift({ at: Date.now(), kind, role, no: d.no || null, name: d.name, model: d.model, ...(d.lat != null ? { lat: d.lat, lon: d.lon, acc: d.acc } : {}) }); const cap = (wrong, max) => { let n = 0; a.logins = a.logins.filter((x) => (x.kind === 'wrong') !== wrong || ++n <= max); }; cap(true, 100); cap(false, 500); } // strangers cannot push out the real ones
+/** A phone that was inside before has its own count of wrong tries, so strangers cannot lock it out. */
+const knownPhone = (b) => { const d = /^[a-f0-9]{32}$/.test(b.dev || '') && a.devices[b.dev]; return d && d.role === b.role && !d.blocked ? d : null; };
+const locked = (b) => Date.now() < ((knownPhone(b) || { tries: a.tries[b.role] }).tries?.until || 0);
 function login(req, b, pass) {
   const role = one(b.role, ALL, 'role'), p = viaMail(role) ? a.admin : a.pins[role];
   if (!p && !mayEnter(req, b.key)) throw new Err(401, !mail.on() ? 'Please open the link you were given' : role === 'admin' ? 'Admin is not set up yet' : `Admin has not set a password for ${NAME[role]} yet`);
   const name = str(b.name, 'Your name', 40), model = str(b.device, 'The name of this phone', 60), loc = place(b.loc, role !== 'admin'), old = /^[a-f0-9]{32}$/.test(b.dev || '') && a.devices[b.dev];
-  if (old && old.blocked) return { wrong: 'Admin has blocked this phone' };
+  if (old && old.blocked) throw new Err(401, 'Admin has blocked this phone'); // nothing changed, so nothing is saved
   if (p) {
-    const t = (a.tries[role] ||= { n: 0, until: 0 });
-    if (Date.now() < t.until && !hasKey(b.key)) return { wrong: 'Too many wrong tries. Wait one minute.' };
-    if (!b.pin) return { wrong: 'Enter your password' };
+    const k = knownPhone(b), t = k ? (k.tries ||= { n: 0, until: 0 }) : (a.tries[role] ||= { n: 0, until: 0 });
+    if (locked(b) && (mail.on() || !hasKey(b.key))) throw new Err(401, 'Too many wrong tries. Wait one minute.');
+    if (!b.pin) throw new Err(401, 'Enter your password');
     if (viaMail(role) ? pass !== a.admin.uid : !same(crypto.scryptSync(String(b.pin).slice(0, 64), p.salt, 32).toString('hex'), p.hash)) {
       visit('wrong', role, { name, model, ...loc });
       if (++t.n >= 5) { t.n = 0; t.until = Date.now() + 60e3; actor = ''; save('admin', `5 wrong passwords for ${NAME[role]}, last by ${name} on ${model}${far(loc)}`, { go: 'logins' }); a.log[0].alarm = true; }
       return { wrong: viaMail(role) ? 'Wrong email or password' : 'Wrong password' };
     }
-    t.n = 0; if (viaMail(role)) a.admin.seen ||= Date.now();
+    t.n = 0; if (viaMail(role)) { a.admin.seen ||= Date.now(); delete a.pins.admin; } // the email password is the only one now
   }
   const dev = old ? b.dev : crypto.randomBytes(16).toString('hex'), now = Date.now(), d = (a.devices[dev] ||= { no: Math.max(0, ...Object.values(a.devices).map((x) => x.no)) + 1, first: now, read: a.seq });
-  if (d.role !== role) delete d.sub; Object.assign(d, { name, model, role, ok: true, st: stamp(role), at: now, seen: now }, loc || {});
+  if (d.role !== role) delete d.sub; Object.assign(d, { name, model, role, ok: true, sid: crypto.randomBytes(8).toString('hex'), st: stamp(role), in: now, at: now, seen: now }, loc || {});
   const list = Object.entries(a.devices); if (list.length > 200) for (const [k] of list.filter(([k, x]) => k !== dev && !x.blocked).sort((x, y) => x[1].at - y[1].at).slice(0, list.length - 200)) delete a.devices[k];
   visit('login', role, d); actor = dev; save(role, `${name} entered ${NAME[role]} on ${model}${far(loc)}`, { go: 'logins' });
-  return { role, dev };
+  return { role, dev, sid: d.sid };
 }
 /** The app was opened again on a phone that is already inside. */
 function here(role, dev, b) {
@@ -392,26 +405,26 @@ async function handle(req, res, pathname, query) {
     if (p === '/setup' && isPost) return send(200, await setupAdmin(b));
     if (p === '/forgot' && isPost) return send(200, await forgot(b));
     if (p === '/login' && isPost) {
-      const pass = viaMail(b.role) && a.admin && b.pin && Date.now() >= (a.tries.admin?.until || 0) && String(b.email || '').trim().toLowerCase() === a.admin.email ? await mail.check(a.admin.email, String(b.pin)) : null;
-      let news; const r = await change(() => { const x = login(req, b, pass); news = fresh; return x; }); a = await store.read(); await tell(news); if (r.wrong) throw new Err(401, r.wrong); return send(200, { dev: r.dev }, cookieFor(r.role, r.dev, secure)); }
+      const pass = viaMail(b.role) && a.admin && b.pin && !locked(b) && String(b.email || '').trim().toLowerCase() === a.admin.email ? await mail.check(a.admin.email, String(b.pin)) : null;
+      let news; const r = await change(() => { const x = login(req, b, pass); news = fresh; return x; }); a = await store.read(); await tell(news); if (r.wrong) throw new Err(401, r.wrong); return send(200, { dev: r.dev }, cookieFor(r.role, r.dev, secure, r.sid)); }
     if (p === '/logout' && isPost) { const w = whoami(req); if (w) await change(() => { const d = a.devices[w.dev]; d.ok = false; delete d.sub; }); return send(200, {}, { 'Set-Cookie': `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}` }); }
     const w = whoami(req); if (!w) throw new Err(401, 'Please sign in'); const { role, dev } = w;
-    if (viaMail(role) && w.from + 999 < (await mail.since(a.admin.uid))) throw new Err(401, 'The password was changed. Please sign in again');
+    if (viaMail(role) && w.from + 999 < (adminFrom = await mail.since(a.admin.uid))) throw new Err(401, 'The password was changed. Please sign in again');
     if (p === '/here' && isPost) { let news; await change(() => { here(role, dev, b); news = fresh; }); a = await store.read(); await tell(news); return send(200, {}); }
     if (role !== 'admin' && Date.now() - a.devices[dev].at > LOCATE) throw new Err(428, 'Share your location to go on');
     if (p === '/sync' && isPost) { if (sheetOn() && Date.now() - s.at > (b.now ? 10e3 : SYNC_MS)) await sync(); return send(200, { at: s.at, changed: s.changed || s.at, error: syncError }); }
     if (p.startsWith('/file/')) {
       const f = p.slice(6); if (!/^[wb]-[a-f0-9]{18}\.jpg$/.test(f)) throw new Err(404, 'Not found'); if (f[0] === 'w' && role === 'finance') throw new Err(403, 'Not allowed');
       const buf = await store.readFile(f); if (!buf) throw new Err(404, 'Not found');
-      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' }); return res.end(buf);
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': f[0] === 'w' ? 'no-store' : 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' }); return res.end(buf);
     }
     const r = R[`${req.method} ${p}`]; if (!r) throw new Err(404, 'Not found'); if (!r.who.includes(role)) throw new Err(403, 'This page is not for your role');
     if (!isPost) { a = now; return send(200, r.fn(query, role, dev)); }
     let cookie = {}, news = [];
     const out = await change(() => {
-      const old = b.rid && a.done.find((d) => d.rid === b.rid); if (old) return old.out; // the same save, sent again because its reply was lost
-      actor = dev; const x = r.fn(b, role, dev); news = fresh; if (b.rid) { a.done.unshift({ rid: String(b.rid).slice(0, 40), out: x }); a.done.length = Math.min(a.done.length, 200); }
-      if (p === '/pins' && b.role === role) { a.devices[dev].st = stamp(role); cookie = cookieFor(role, dev, secure); } return x; });
+      const by = `${role} ${dev} ${p}`, old = b.rid && a.done.find((d) => d.rid === b.rid && d.by === by); if (old) return old.out; // the same save, sent again because its reply was lost
+      actor = dev; const x = r.fn(b, role, dev); news = fresh; if (b.rid && p !== '/idno') { a.done.unshift({ rid: String(b.rid).slice(0, 40), by, out: x }); a.done.length = Math.min(a.done.length, 200); }
+      if (p === '/pins' && b.role === role) { Object.assign(a.devices[dev], { st: stamp(role), in: Date.now() }); cookie = cookieFor(role, dev, secure, a.devices[dev].sid); } return x; });
     a = await store.read(); await tell(news);
     send(200, out, cookie);
   } catch (e) { if (!(e instanceof HttpError)) console.error('[factory]', e); if (!res.headersSent) send(e.status || 500, { error: e instanceof HttpError ? e.message : 'Something went wrong. Please try again.' }); else res.end(); }

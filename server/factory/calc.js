@@ -45,7 +45,7 @@ function moves(s, a) {
   return m;
 }
 function stock(s, a) {
-  const start = s.inward.reduce((d, x) => (x.date < d ? x.date : d), '9999'), types = {};
+  const start = s.inward.length ? s.inward.reduce((d, x) => (x.date < d ? x.date : d), '9999') : '', types = {};
   const T = (k) => (types[k] ||= { key: k, item: k.split('|')[0], th: k.split('|')[1], size: k.split('|')[2], in: 0, out: 0, base: 0, count: a.counts[k] || null, v: {}, loose: 0 });
   const V = (t, l) => { const k = `${l.grade || ''}|${l.brand || ''}`; return { k, has: !!(l.grade || l.brand) }; };
   for (const k of Object.keys(a.counts)) { const t = T(k); for (const l of t.count.lines) { t.base += l.n; const v = V(t, l); if (v.has) t.v[v.k] = (t.v[v.k] || 0) + l.n; else t.loose += l.n; } }
@@ -103,7 +103,7 @@ function money(s, a, from, to) {
 }
 /** Who owes us. Old payments were never written down, so a party counts from the balance someone sets once. */
 function parties(s, a) {
-  const P = {}; const T = (p) => (P[p] ||= { party: p, billed: 0, paid: 0, noAmount: 0, bills: 0, last: '', base: a.balances[p] || null });
+  const P = Object.create(null); const T = (p) => (P[p] ||= { party: p, billed: 0, paid: 0, noAmount: 0, bills: 0, last: '', base: a.balances[p] || null });
   for (const p of Object.keys(a.balances)) T(p);
   for (const b of bills(s, a)) { const t = T(b.party); t.bills++; if (b.date > t.last) t.last = b.date; if (t.base && (b.source === 'app' ? b.at <= t.base.at || b.date < t.base.date : b.date <= t.base.date)) continue; t.billed += b.total; if (!b.total) t.noAmount++; }
   for (const p of a.payments) { const t = T(p.party); if (t.base && (p.at <= t.base.at || p.date < t.base.date)) continue; t.paid += p.amount; }

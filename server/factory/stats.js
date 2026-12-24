@@ -55,7 +55,7 @@ function analytics(s, a, from, to, today) {
   // Things an accountant would ask about
   const nos = {}; for (const b of all) if (/^\d+$/.test(b.dc)) { const y = b.key.split('/')[1]; (nos[y] ||= new Set()).add(Number(b.dc)); }
   const gaps = []; for (const [y, set] of Object.entries(nos)) { const l = [...set].sort((x, z) => x - z); for (let i = 1; i < l.length; i++) if (l[i] - l[i - 1] <= 50) for (let n = l[i - 1] + 1; n < l[i]; n++) gaps.push({ no: n, year: y }); }
-  const inv = {}; for (const b of B) if (b.inv) (inv[b.inv] ||= []).push(b.dc || '?');
+  const inv = Object.create(null); for (const b of B) if (b.inv) (inv[b.inv] ||= []).push(b.dc || '?');
   const tag = (b) => ({ dc: b.dc, inv: b.inv, date: b.date, party: b.party, total: b.total, gst: b.gst });
   const checks = { gaps, twice: Object.entries(inv).filter(([, l]) => l.length > 1).map(([no, l]) => ({ no, dcs: l })), noInv: B.filter((b) => b.total && !b.inv).map(tag), noAmount: B.filter((b) => !b.total).length, noParty: B.filter((b) => !b.party).length, gst: B.filter((b) => b.total && Math.abs(b.gst / (b.total - b.gst) - 0.18) > 0.005).map(tag) };
 
