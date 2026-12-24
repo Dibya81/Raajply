@@ -62,7 +62,7 @@ let which = '';
 export async function reports(el, ok) {
   const r = range(), l = await api(`/reports?from=${r[0]}&to=${r[1]}`); if (!ok()) return; $('#action').innerHTML = ''; $('.fab')?.remove(); const see = l.filter((x) => !which || x.type === which), pcs = (x) => (x.lines ? x.lines.reduce((t, y) => t + y.n, 0) : x.count.dispatched);
   const T = Object.keys(COL).map((k) => ({ k: SECTION[k], n: l.filter((x) => x.type === k).reduce((t, x) => t + pcs(x), 0) }));
-  el.innerHTML = String(html`<div class="tiles">${Object.entries(SECTION).map(([k, t]) => html`<button class="tile" data-t="${k}" style="min-height:80px"><b>+ ${t}</b></button>`)}</div><section>${periods(r)}</section>
+  el.innerHTML = String(html`<div class="tiles">${Object.entries(SECTION).map(([k, t]) => html`<button class="tile" data-t="${k}" style="min-height:80px"><b>+ ${t}</b></button>`)}</div><section>${periods(r)}</section>
     ${T.some((t) => t.n) ? html`<section><header><h2>Pieces by section</h2></header>${hbars(T)}</section>` : ''}
     <section><header><h2>Reports</h2></header><div class="chips" style="margin-bottom:14px">${chips('wh', [['', 'All'], ...Object.entries(SECTION)], which)}</div>${see.length ? html`<div class="list">${see.map((x) => html`<button class="li" data-r="${x.id}"><div><b>${SECTION[x.type]}</b><small>${[dmy(x.date), x.name].filter(Boolean).join(', ')}</small></div><b class="num">${fmt(pcs(x))}</b>${ic('chevronRight', 'sm')}</button>`)}</div>` : html`<div class="empty"><b>No reports in these days</b>Tap a section above to write one.</div>`}</section>`);
   wire(el); $$('[name=wh]', el).forEach((i) => { i.onchange = () => { which = i.value; render(); }; }); $$('[data-t]', el).forEach((b) => { b.onclick = () => sectionForm(b.dataset.t); });
