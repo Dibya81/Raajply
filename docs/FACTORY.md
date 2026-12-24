@@ -45,3 +45,7 @@ Firestore also keeps a copy of everything from before the first change of each d
 3. Forgot password on the Admin login, or Settings, sends a reset link to the same email. A new password signs every Admin phone out within a minute.
 
 Admin's password is kept by Firebase Authentication, the other two as salted hashes in the database. Emails: one a minute, 20 a day.
+
+### The password email
+
+Firebase sends it. Its text is `docs/email/password.html`, copied into the password reset template of the Firebase project. The link opens `/app/password` (`public/factory/password.js`), which is the action address set there.

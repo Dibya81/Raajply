@@ -144,5 +144,5 @@ addEventListener('locate', () => lock(new Error('It is time to share your locati
 setInterval(() => { if (me && !document.hidden) readSheet().catch(() => {}); }, 60e3); setInterval(look, 10e3); register();
 navigator.serviceWorker?.addEventListener('message', (e) => { if (me && e.data?.go) go(`#/go/${e.data.go}`); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { look(); locate(); } if (me && !document.hidden && Date.now() - me.sheet.at > 60e3) readSheet().catch(() => {}); });
-start();
+if (location.pathname.replace(/\/$/, '') === '/app/password') import('./password.js').then((m) => m.choosePassword()); else start();
 export { fmt, rs };

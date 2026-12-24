@@ -386,6 +386,15 @@ async function setupAdmin(b) {
 }
 /** Forgot password. The answer is always the same, so it does not tell strangers which email is Admin's. */
 async function forgot(b) { const email = address(b.email); if (mail.on() && a.admin?.email === email && (await change(() => { if (!mayMail()) return false; save('admin', 'Password email sent to Admin', { go: 'logins' }); return true; }))) await mail.send(email); return {}; }
+/** The page behind the link in the password email. The code in the link is the only proof needed. */
+async function password(b) {
+  if (!mail.on()) throw new Err(404, 'Not found');
+  const code = String(b.code || '').slice(0, 300); if (!code) throw new Err(410, 'Please open the link in the email again.');
+  if (b.pin === undefined) return { email: await mail.choose(code) };
+  const pin = String(b.pin); if (pin.length < 8 || pin.length > 64) throw new Err(400, 'Use 8 to 64 characters');
+  const email = await mail.choose(code); if (pin.toLowerCase() === email.toLowerCase()) throw new Err(400, 'Do not use your email as the password');
+  await mail.choose(code, pin); return {};
+}
 function body(req) {
   if (req.body !== undefined) return Promise.resolve(req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body) ? req.body : {}); // Cloud Functions has read it already
   return new Promise((ok, no) => { let n = 0; const l = []; req.on('data', (c) => { if ((n += c.length) > 2e6) { no(new Err(413, 'That photo is too big')); req.destroy(); } else l.push(c); }); req.on('end', () => { try { ok(JSON.parse(Buffer.concat(l).toString() || '{}') || {}); } catch { no(new Err(400, 'Could not read that')); } }); req.on('error', no); });
@@ -403,6 +412,7 @@ async function handle(req, res, pathname, query) {
     const [now] = await Promise.all([store.read(), loadSheet()]); a = now;
     if (p === '/roles' && isPost) return send(200, { pins: Object.fromEntries(ALL.map((r) => [r, viaMail(r) ? !!a.admin : !!a.pins[r]])), open: mayEnter(req, b.key), mail: mail.on(), setup: mail.on() && !a.admin?.seen && !!process.env.FACTORY_SETUP_KEY && same(b.key || '', process.env.FACTORY_SETUP_KEY) });
     if (p === '/setup' && isPost) return send(200, await setupAdmin(b));
+    if (p === '/password' && isPost) return send(200, await password(b));
     if (p === '/forgot' && isPost) return send(200, await forgot(b));
     if (p === '/login' && isPost) {
       const pass = viaMail(b.role) && a.admin && b.pin && !locked(b) && String(b.email || '').trim().toLowerCase() === a.admin.email ? await mail.check(a.admin.email, String(b.pin)) : null;

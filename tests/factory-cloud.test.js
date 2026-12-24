@@ -119,7 +119,9 @@ function main() {
     assert.equal((await call(M, 'POST', '/setup', { key, email: 'not an email' })).status, 400);
     good(await call(M, 'POST', '/setup', { key, email: E })); assert.equal((await mails()).length, 1); assert.equal((await call(M, 'POST', '/setup', { key, email: E })).status, 429);
     assert.match((await login('admin', { email: E, pin: 'stranger-was-here' })).data.error, /Wrong email or password/, 'the old password of that address stopped working');
-    await choose('owner-pass-1'); assert.match((await login('admin', { email: 'other@example.com', pin: 'owner-pass-1' })).data.error, /Wrong email or password/);
+    const code = (await mails()).pop().oobCode, page = (more) => call(M, 'POST', '/password', { code, ...more }); assert.equal(good(await page()).email, E);
+    for (const pin of ['short', '', E.toUpperCase()]) assert.equal((await page({ pin })).status, 400); good(await page({ pin: 'owner-pass-1' })); assert.equal((await page({ pin: 'owner-pass-9' })).status, 410, 'the link works once');
+    for (const x of ['', 'made-up']) assert.equal((await call(M, 'POST', '/password', { code: x })).status, 410); assert.match((await login('admin', { email: 'other@example.com', pin: 'owner-pass-1' })).data.error, /Wrong email or password/);
     await soon(); const r = await login('admin', { email: ' Owner@Example.com ', pin: 'owner-pass-1' }); good(r); const adm = r.set.split(';')[0];
     const me = good(await call(M, 'GET', '/me', null, adm)); assert.equal(me.email, E); assert.equal(me.sheet.on, false); assert.deepEqual(me.lists.party, ['Test Party'], 'the lists stay');
     assert.deepEqual(good(await call(M, 'GET', '/orders', null, adm)), [], 'the book is empty'); assert.equal((await call(M, 'POST', '/setup', { key, email: 'thief@example.com' })).status, 403, 'the link is closed once Admin has entered');

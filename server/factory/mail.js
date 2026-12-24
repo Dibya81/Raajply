@@ -36,6 +36,14 @@ async function send(email) {
   const r = await call('sendOobCode', { requestType: 'PASSWORD_RESET', email, ...(process.env.FACTORY_URL ? { continueUrl: process.env.FACTORY_URL } : {}) });
   if (!r.ok) { console.error('[mail] send', r.why); throw new HttpError(503, 'The email could not be sent. Try again in a few minutes.'); }
 }
+/** The link in that email. Without a new password it only says whose link it is. */
+async function choose(code, password) {
+  const r = await call('resetPassword', { oobCode: code, ...(password ? { newPassword: password } : {}) }); if (r.ok) return r.d.email;
+  if (/^(EXPIRED_OOB_CODE|INVALID_OOB_CODE|MISSING_OOB_CODE|USER_DISABLED|EMAIL_NOT_FOUND|USER_NOT_FOUND)$/.test(r.why)) throw new HttpError(410, 'It was used already, or it is older than one hour.');
+  if (/^(WEAK_PASSWORD|PASSWORD_DOES_NOT_MEET_REQUIREMENTS)$/.test(r.why)) throw new HttpError(400, 'Choose a longer password');
+  if (r.why === 'TOO_MANY_ATTEMPTS_TRY_LATER') throw new HttpError(429, 'Too many tries. Wait a few minutes.');
+  console.error('[mail] choose', r.why); throw new HttpError(503, 'The login service did not answer. Try again in a minute.');
+}
 /** Sign-ins older than this no longer count: the password was changed since. Asked at most once a minute. */
 const seen = new Map();
 async function since(uid) {
@@ -43,4 +51,4 @@ async function since(uid) {
   const u = await auth().getUser(uid).catch((e) => { if (e.code === 'auth/user-not-found') return { disabled: true }; throw e; });
   const t = u.disabled ? Infinity : Date.parse(u.tokensValidAfterTime || 0) || 0; seen.set(uid, { at: Date.now(), t }); return t;
 }
-module.exports = { on, check, account, send, since };
+module.exports = { on, check, account, send, choose, since };
